@@ -86,6 +86,8 @@ export const router = createBrowserRouter([
           </AdminGuard>
         ) 
       },
+      { path: "*", element: <Navigate to="/" replace /> },
     ],
   },
+  { path: "*", element: <Navigate to="/" replace /> },
 ]);

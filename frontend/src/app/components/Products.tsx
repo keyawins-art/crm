@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Search, Plus, Package, Edit, Trash, Upload, X, Check, FileIcon } from "lucide-react";
-import { productsAPI } from "../../lib/api";
+import { productsAPI, resolveAssetUrl } from "../../lib/api";
 
 export function Products() {
   const [products, setProducts] = useState<any[]>([]);
@@ -23,14 +23,7 @@ export function Products() {
     specifications: {} as Record<string, string>
   });
 
-  const getProductImageUrl = (url?: string) => {
-    if (!url) return "";
-    let cleanUrl = url.replace(/^http:\/\/(localhost|127\.0\.0\.1):8000/, "");
-    if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
-      return cleanUrl;
-    }
-    return cleanUrl.startsWith("/") ? cleanUrl : `/${cleanUrl}`;
-  };
+  const getProductImageUrl = (url?: string) => resolveAssetUrl(url);
 
   const [formData, setFormData] = useState(getInitialFormState());
   const [specList, setSpecList] = useState<{key: string, value: string}[]>([]);

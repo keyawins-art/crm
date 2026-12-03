@@ -7,7 +7,7 @@ import axios from "axios";
 // 3. Fallback to direct backend connection http://${host}:8000
 const getApiBaseUrl = () => {
   if (import.meta.env.VITE_API_URL !== undefined) {
-    return import.meta.env.VITE_API_URL;
+    return import.meta.env.VITE_API_URL.replace(/\/+$/, "");
   }
   if (typeof window !== 'undefined') {
     const port = window.location.port;
@@ -19,12 +19,23 @@ const getApiBaseUrl = () => {
   return 'http://localhost:8000';
 };
 
-const API_BASE_URL = getApiBaseUrl();
+export const API_BASE_URL = getApiBaseUrl();
+
+export function resolveAssetUrl(url?: string): string {
+  if (!url) return "";
+  const cleanUrl = url.replace(/^http:\/\/(localhost|127\.0\.0\.1):8000/, "");
+  if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
+    return cleanUrl;
+  }
+  const normalizedPath = cleanUrl.startsWith("/") ? cleanUrl : `/${cleanUrl}`;
+  return API_BASE_URL ? `${API_BASE_URL}${normalizedPath}` : normalizedPath;
+}
 
 const api = axios.create({
   baseURL: API_BASE_URL,
   headers: {
     "Content-Type": "application/json",
+    ...(API_BASE_URL.includes("ngrok") ? { "ngrok-skip-browser-warning": "true" } : {}),
   },
 });
 
