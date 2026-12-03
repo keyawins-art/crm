@@ -97,9 +97,27 @@ export const contactsAPI = {
 
 // Leads
 export const leadsAPI = {
-  list: (page = 1, size = 20) => api.get(`/crm/leads?page=${page}&size=${size}`),
+  list: (page = 1, size = 20, params?: Record<string, string | boolean>) => {
+    const query = new URLSearchParams({ page: String(page), size: String(size) });
+    if (params) {
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== "") query.append(k, String(v));
+      });
+    }
+    return api.get(`/crm/leads?${query.toString()}`);
+  },
   get: (id: string) => api.get(`/crm/leads/${id}`),
   create: (data: any) => api.post("/crm/leads", data),
+  quickAssign: (data: {
+    mobile: string;
+    assigned_to_id: string;
+    first_name?: string;
+    last_name?: string;
+    company?: string;
+    remarks?: string;
+  }) => api.post("/crm/leads/quick-assign", data),
+  newAssigned: () => api.get("/crm/leads/new-assigned"),
+  checkAssignment: (id: string) => api.post(`/crm/leads/${id}/check-assignment`),
   update: (id: string, data: any) => api.put(`/crm/leads/${id}`, data),
   delete: (id: string) => api.delete(`/crm/leads/${id}`),
   convert: (id: string, data: any) => api.post(`/crm/leads/${id}/convert`, data),

@@ -111,6 +111,11 @@ class Lead(Base, UUIDMixin, TimestampMixin, SoftDeleteMixin):
     converted_contact_id = Column(UUID(as_uuid=True), ForeignKey("contacts.id", ondelete="SET NULL"), nullable=True)
     converted_opportunity_id = Column(UUID(as_uuid=True), nullable=True)  # populated after opportunity created
 
+    # Assignment tracking
+    is_assignment_checked = Column(Boolean, default=True, nullable=False, index=True)
+    assigned_at = Column(DateTime(timezone=True), nullable=True)
+    assignment_checked_at = Column(DateTime(timezone=True), nullable=True)
+
     # Foreign Keys
     source_id = Column(UUID(as_uuid=True), ForeignKey("lead_sources.id", ondelete="SET NULL"), nullable=True, index=True)
     account_id = Column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True)
