@@ -2,7 +2,7 @@ from app.schemas.activity import ActivityRead
 from app.api.notifications import send_notification
 from app.models.audit import NotificationType
 from app.schemas.activity import ActivityCreate, ActivityRead
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import math
 from typing import List, Optional
 from uuid import UUID
@@ -36,7 +36,7 @@ from app.schemas.company_settings import CompanySettingsRead, CompanySettingsUpd
 from app.schemas.crm import (
     AccountCreate, AccountRead, AccountUpdate,
     ContactCreate, ContactRead, ContactUpdate,
-    LeadCreate, LeadRead, LeadUpdate, LeadConvert, LeadConversionResponse, LeadNoteCreate, LeadNoteRead, LeadActivityCreate, LeadActivityRead, DashboardRead, KPIRead, MonthlyLeadChart, RevenueChart, FunnelChart, AuditLogRead,
+    LeadCreate, LeadRead, LeadUpdate, LeadConvert, LeadConversionResponse, LeadQuickAssignRequest, LeadNoteCreate, LeadNoteRead, LeadActivityCreate, LeadActivityRead, DashboardRead, KPIRead, MonthlyLeadChart, RevenueChart, FunnelChart, AuditLogRead,
     OpportunityCreate, OpportunityRead, OpportunityUpdate,
     ProductCreate, ProductRead, ProductUpdate,
     QuotationCreate, QuotationRead, QuotationUpdate,
@@ -765,6 +765,123 @@ def restore_contact(
 
 
 # Leads
+def _is_admin_or_manager(user: User) -> bool:
+    """Return True if the user holds an Admin or Sales Manager role."""
+    if not user or not user.role or not user.role.name:
+        return False
+    role_lower = user.role.name.lower()
+    return "admin" in role_lower or role_lower == "sales manager"
+
+
+@router.post("/leads/quick-assign", response_model=LeadRead, status_code=status.HTTP_201_CREATED)
+def quick_assign_mobile_lead(
+    payload: LeadQuickAssignRequest,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(require_permission("leads:create")),
+    db: Session = Depends(get_db),
+):
+    """Quickly assign a mobile number to a Sales Executive as an unchecked new assignment."""
+    if not _is_admin_or_manager(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Admin or Sales Manager can assign mobile numbers.",
+        )
+
+    mobile_clean = payload.mobile.strip()
+    if not mobile_clean:
+        raise HTTPException(status_code=400, detail="Mobile number is required")
+
+    assignee = db.query(User).filter(
+        User.id == payload.assigned_to_id,
+        User.is_active == True,
+    ).first()
+    if not assignee:
+        raise HTTPException(status_code=404, detail="Target Sales Executive not found or inactive")
+
+    now_utc = datetime.now(timezone.utc)
+    first_name = (payload.first_name or "").strip() or "Mobile Lead"
+    last_name = (payload.last_name or "").strip() or mobile_clean
+
+    obj = Lead(
+        first_name=first_name,
+        last_name=last_name,
+        phone=mobile_clean,
+        mobile=mobile_clean,
+        company=(payload.company or "").strip() or None,
+        remarks=(payload.remarks or "").strip() or None,
+        status=LeadStatus.ASSIGNED,
+        source="DIRECT_CALL",
+        assigned_to_id=assignee.id,
+        created_by_id=current_user.id,
+        is_assignment_checked=False,
+        assigned_at=now_utc,
+    )
+
+    db.add(obj)
+    db.flush()
+    log_audit(db, current_user, AuditAction.CREATED, obj.__class__.__name__, obj.id)
+
+    if assignee.id != current_user.id:
+        send_notification(
+            db=db,
+            user_id=assignee.id,
+            title="New Mobile Assigned",
+            message=f"Admin assigned mobile number {mobile_clean} to you.",
+            type=NotificationType.INFO,
+        )
+
+    db.commit()
+    background_tasks.add_task(execute_workflows, "Lead", "created", obj.id, current_user.id)
+    db.refresh(obj)
+    return obj
+
+
+@router.get("/leads/new-assigned", response_model=List[LeadRead])
+def list_new_assigned_leads(
+    current_user: User = Depends(require_permission("leads:read")),
+    db: Session = Depends(get_db),
+):
+    """Return unchecked newly assigned leads for the current user."""
+    items = (
+        db.query(Lead)
+        .filter(
+            Lead.is_deleted == False,
+            Lead.assigned_to_id == current_user.id,
+            Lead.is_assignment_checked == False,
+        )
+        .order_by(Lead.assigned_at.desc().nullslast(), Lead.created_at.desc())
+        .all()
+    )
+    return items
+
+
+@router.post("/leads/{id}/check-assignment", response_model=LeadRead)
+def check_lead_assignment(
+    id: UUID,
+    current_user: User = Depends(require_permission("leads:read")),
+    db: Session = Depends(get_db),
+):
+    """Mark an assigned lead as checked/acknowledged by the Sales Executive (or Admin)."""
+    obj = db.query(Lead).filter(Lead.id == id, Lead.is_deleted == False).first()
+    if not obj:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    if obj.assigned_to_id != current_user.id and not _is_admin_or_manager(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the assigned executive or an admin can check this assignment.",
+        )
+
+    if not obj.is_assignment_checked:
+        obj.is_assignment_checked = True
+        obj.assignment_checked_at = datetime.now(timezone.utc)
+        log_audit(db, current_user, AuditAction.UPDATED, obj.__class__.__name__, obj.id)
+        db.commit()
+        db.refresh(obj)
+
+    return obj
+
+
 @router.post("/leads", response_model=LeadRead, status_code=status.HTTP_201_CREATED)
 def create_lead(
     payload: LeadCreate,
@@ -785,13 +902,19 @@ def create_lead(
     if hasattr(obj, 'created_by_id') and not getattr(obj, 'created_by_id', None):
         obj.created_by_id = current_user.id
 
+    if obj.phone and not obj.mobile:
+        obj.mobile = obj.phone
+
+    if obj.assigned_to_id and obj.assigned_to_id != current_user.id:
+        obj.is_assignment_checked = False
+        obj.assigned_at = datetime.now(timezone.utc)
+    else:
+        obj.is_assignment_checked = True
+
     db.add(obj)
     db.flush()
     log_audit(db, current_user, AuditAction.CREATED, obj.__class__.__name__, obj.id)
-    db.commit()
-    log_audit(db, current_user, AuditAction.CREATED, obj.__class__.__name__, obj.id)
-    db.commit() # secondary commit for audit if needed, but actually we should log before commit.
-    
+
     if hasattr(obj, 'assigned_to_id') and obj.assigned_to_id and obj.assigned_to_id != current_user.id:
         send_notification(
             db=db,
@@ -800,6 +923,8 @@ def create_lead(
             message=f"You have been assigned a new lead: {obj.first_name} {obj.last_name}",
             type=NotificationType.INFO
         )
+
+    db.commit()
 
     # Trigger Workflows
     background_tasks.add_task(execute_workflows, "Lead", "created", obj.id, current_user.id)
@@ -819,10 +944,14 @@ def list_leads(
     order: str = Query("desc", pattern="^(asc|desc)$", description="Sort order"),
     include_deleted: bool = False,
     search: Optional[str] = None,
+    is_assignment_checked: Optional[bool] = None,
 ):
     query = db.query(Lead)
     if not include_deleted:
         query = query.filter(Lead.is_deleted == False)
+
+    if is_assignment_checked is not None:
+        query = query.filter(Lead.is_assignment_checked == is_assignment_checked)
 
     # RLS Enforcement
     if current_user.role and current_user.role.name == "Sales Executive":
@@ -839,7 +968,7 @@ def list_leads(
 
     if search:
         search_filters = []
-        for field in ['name', 'first_name', 'last_name', 'email', 'phone', 'company', 'subject']:
+        for field in ['name', 'first_name', 'last_name', 'email', 'phone', 'mobile', 'company', 'subject']:
             if hasattr(Lead, field):
                 search_filters.append(getattr(Lead, field).ilike(f"%{search}%"))
         if search_filters:
@@ -847,7 +976,7 @@ def list_leads(
             query = query.filter(or_(*search_filters))
 
     # Dynamic Field Filtering
-    known_params = {"page", "size", "sort", "order", "include_deleted", "search"}
+    known_params = {"page", "size", "sort", "order", "include_deleted", "search", "is_assignment_checked"}
     for key, value in request.query_params.items():
         if key not in known_params and hasattr(Lead, key):
             query = query.filter(getattr(Lead, key) == value)
@@ -940,15 +1069,35 @@ def update_lead(
         if obj.assigned_to_id and obj.assigned_to_id != current_user.id:
             raise HTTPException(status_code=403, detail="This lead is assigned to another user and is locked for editing.")
             
+    previous_assigned_to_id = obj.assigned_to_id
     update_data = payload.model_dump(exclude_unset=True)
     for key, value in update_data.items():
         setattr(obj, key, value)
-        
+
+    if obj.phone and not obj.mobile:
+        obj.mobile = obj.phone
+
+    new_assignee_id = update_data.get('assigned_to_id')
+    if (
+        'assigned_to_id' in update_data
+        and new_assignee_id
+        and new_assignee_id != previous_assigned_to_id
+        and new_assignee_id != current_user.id
+    ):
+        obj.is_assignment_checked = False
+        obj.assigned_at = datetime.now(timezone.utc)
+        obj.assignment_checked_at = None
+
     log_audit(db, current_user, AuditAction.UPDATED, obj.__class__.__name__, obj.id)
-    if 'assigned_to_id' in update_data and update_data['assigned_to_id'] and update_data['assigned_to_id'] != current_user.id:
+    if (
+        'assigned_to_id' in update_data
+        and new_assignee_id
+        and new_assignee_id != previous_assigned_to_id
+        and new_assignee_id != current_user.id
+    ):
         send_notification(
             db=db,
-            user_id=update_data['assigned_to_id'],
+            user_id=new_assignee_id,
             title="Lead Assigned",
             message=f"You have been assigned a lead: {obj.first_name} {obj.last_name}",
             type=NotificationType.INFO

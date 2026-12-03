@@ -102,6 +102,7 @@ class LeadCreate(CRMBase):
     last_name: str
     email: Optional[EmailStr] = None
     phone: Optional[str] = None
+    mobile: Optional[str] = None
     company: Optional[str] = None
     title: Optional[str] = None
     status: Optional[str] = None
@@ -121,6 +122,9 @@ class LeadCreate(CRMBase):
 
 class LeadRead(LeadCreate):
     id: UUID
+    is_assignment_checked: Optional[bool] = True
+    assigned_at: Optional[datetime] = None
+    assignment_checked_at: Optional[datetime] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
@@ -130,6 +134,7 @@ class LeadUpdate(CRMBase):
     last_name: Optional[str] = None
     email: Optional[EmailStr] = None
     phone: Optional[str] = None
+    mobile: Optional[str] = None
     company: Optional[str] = None
     title: Optional[str] = None
     status: Optional[str] = None
@@ -145,6 +150,15 @@ class LeadUpdate(CRMBase):
     assigned_to_id: Optional[UUID] = None
     ai_score: Optional[float] = None
     ai_priority_explanation: Optional[str] = None
+
+
+class LeadQuickAssignRequest(CRMBase):
+    mobile: str = Field(..., min_length=5, max_length=20)
+    assigned_to_id: UUID
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    company: Optional[str] = None
+    remarks: Optional[str] = None
 
 
 class LeadConvert(CRMBase):

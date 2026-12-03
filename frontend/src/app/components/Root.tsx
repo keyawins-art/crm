@@ -6,9 +6,10 @@ import {
   UserPlus, Building2, LifeBuoy, Target, ShoppingCart,
   Calendar, Phone, Mail, Book, Folder, GitMerge, Plug, Package, Sparkles, Sun, Moon
 } from "lucide-react";
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import { logout, getUser } from "../../lib/auth";
 import { AIChatWidget } from "./AIChatWidget";
+import { NewAssignedPopup } from "./NewAssignedPopup";
 
 const navItems = [
   { to: "/", icon: LayoutDashboard, label: "Dashboard", end: true },
@@ -42,6 +43,8 @@ const bottomItems = [
 export function Root() {
   const [collapsed, setCollapsed] = useState(false);
   const [search, setSearch] = useState("");
+  const [newAssignedCount, setNewAssignedCount] = useState(0);
+  const handleNewAssignedCount = useCallback((count: number) => setNewAssignedCount(count), []);
   const [theme, setTheme] = useState(() => localStorage.getItem("crm_theme") || "dark");
   const location = useLocation();
 
@@ -110,7 +113,14 @@ export function Root() {
                   <>
                     <Icon size={15} className="shrink-0" />
                     {!collapsed && <span className="truncate">{label}</span>}
-                    {!collapsed && isActive && <ChevronRight size={12} className="ml-auto opacity-60" />}
+                    {!collapsed && to === "/leads" && newAssignedCount > 0 && (
+                      <span className="ml-auto px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-yellow-500 text-black">
+                        {newAssignedCount}
+                      </span>
+                    )}
+                    {!collapsed && isActive && !(to === "/leads" && newAssignedCount > 0) && (
+                      <ChevronRight size={12} className="ml-auto opacity-60" />
+                    )}
                   </>
                 )}
               </NavLink>
@@ -240,6 +250,9 @@ export function Root() {
           <Outlet />
         </main>
       </div>
+
+      {/* Global New Assigned Mobile Popup */}
+      <NewAssignedPopup onCountChange={handleNewAssignedCount} />
 
       {/* Floating AI Mascot Chat Widget */}
       <AIChatWidget />

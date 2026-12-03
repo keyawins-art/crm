@@ -1,9 +1,11 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
+import { useSearchParams } from "react-router";
 import {
   Search, Plus, CheckCircle2,
-  Calendar, Edit2, UserPlus, MapPin, Phone, Mail, FileCheck, Sparkles, TrendingUp
+  Calendar, Edit2, UserPlus, MapPin, Phone, Mail, FileCheck, Sparkles, TrendingUp, BellRing
 } from "lucide-react";
 import { leadsAPI, usersAPI, aiAPI } from "../../lib/api";
+import { getUser } from "../../lib/auth";
 
 type LeadStatus = "new" | "assigned" | "in_process" | "converted" | "recycled" | "dead";
 
@@ -17,17 +19,40 @@ const statusConfig: Record<string, { color: string; bg: string; label: string }>
 };
 
 export function Leads() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const currentUser = getUser();
+  const currentRole = (currentUser?.role || "").toLowerCase();
+  const canQuickAssign =
+    currentRole.includes("admin") ||
+    currentRole === "system administrator" ||
+    currentRole === "sales manager";
+
   const [leads, setLeads] = useState<any[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
-  const [statusFilter, setStatusFilter] = useState("All");
+  const [statusFilter, setStatusFilter] = useState(() =>
+    searchParams.get("tab") === "new_assigned" ? "new_assigned" : "All"
+  );
+  const [newAssignedCount, setNewAssignedCount] = useState(0);
+  const [checkingId, setCheckingId] = useState<string | null>(null);
   const [sortByPriority, setSortByPriority] = useState(false);
   const [users, setUsers] = useState<any[]>([]);
   const [scoringId, setScoringId] = useState<string | null>(null);
 
-  const statuses = ["All", "new", "assigned", "in_process", "converted", "recycled", "dead"];
+  const statuses = ["All", "new_assigned", "new", "assigned", "in_process", "converted", "recycled", "dead"];
+
+  // Quick Assign Mobile Modal State
+  const [isQuickAssignOpen, setIsQuickAssignOpen] = useState(false);
+  const [quickAssignSaving, setQuickAssignSaving] = useState(false);
+  const [quickAssignForm, setQuickAssignForm] = useState({
+    mobile: "",
+    assigned_to_id: "",
+    first_name: "",
+    company: "",
+    remarks: "",
+  });
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -50,24 +75,35 @@ export function Leads() {
   
   const [formData, setFormData] = useState(defaultFormData);
 
-  useEffect(() => {
-    loadLeads();
-    loadUsers();
-  }, [page]);
-
-  const loadUsers = async () => {
+  const loadUsers = useCallback(async () => {
     try {
       const res = await usersAPI.list();
       setUsers(res.data.items || res.data || []);
     } catch (err) {
       console.error("Failed to load users", err);
     }
-  };
+  }, []);
 
-  const loadLeads = async () => {
+  const loadNewAssignedCount = useCallback(async () => {
+    try {
+      if (canQuickAssign) {
+        const res = await leadsAPI.list(1, 1, { is_assignment_checked: false });
+        setNewAssignedCount(res.data.total || 0);
+      } else {
+        const res = await leadsAPI.newAssigned();
+        setNewAssignedCount(Array.isArray(res.data) ? res.data.length : 0);
+      }
+    } catch (err) {
+      console.error("Failed to load new assigned count:", err);
+    }
+  }, [canQuickAssign]);
+
+  const loadLeads = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await leadsAPI.list(page, 20);
+      const extraParams =
+        statusFilter === "new_assigned" ? { is_assignment_checked: false } : undefined;
+      const res = await leadsAPI.list(page, 20, extraParams);
       const items = (res.data.items || []).map((l: any) => ({
         ...l,
         status: l.status ? l.status.toLowerCase() : "new",
@@ -80,7 +116,31 @@ export function Leads() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [page, statusFilter]);
+
+  useEffect(() => {
+    if (searchParams.get("tab") === "new_assigned") {
+      setStatusFilter("new_assigned");
+      setPage(1);
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
+    loadLeads();
+    loadNewAssignedCount();
+  }, [loadLeads, loadNewAssignedCount]);
+
+  useEffect(() => {
+    loadUsers();
+    const handleAssignmentUpdated = () => {
+      loadLeads();
+      loadNewAssignedCount();
+    };
+    window.addEventListener("leads-assignment-updated", handleAssignmentUpdated);
+    return () => {
+      window.removeEventListener("leads-assignment-updated", handleAssignmentUpdated);
+    };
+  }, [loadUsers, loadLeads, loadNewAssignedCount]);
 
   const handleOpenAdd = () => {
     setEditingLeadId(null);
@@ -129,15 +189,77 @@ export function Leads() {
       setIsModalOpen(false);
       setFormData(defaultFormData);
       loadLeads();
+      loadNewAssignedCount();
+      window.dispatchEvent(new CustomEvent("leads-assignment-updated"));
     } catch (err: any) {
       console.error("Failed to save lead:", err);
       alert(err.response?.data?.detail || "Failed to save lead. Please try again.");
     }
   };
 
+  const handleQuickAssignSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setQuickAssignSaving(true);
+      await leadsAPI.quickAssign({
+        mobile: quickAssignForm.mobile.trim(),
+        assigned_to_id: quickAssignForm.assigned_to_id,
+        first_name: quickAssignForm.first_name.trim() || undefined,
+        company: quickAssignForm.company.trim() || undefined,
+        remarks: quickAssignForm.remarks.trim() || undefined,
+      });
+      setIsQuickAssignOpen(false);
+      setQuickAssignForm({
+        mobile: "",
+        assigned_to_id: "",
+        first_name: "",
+        company: "",
+        remarks: "",
+      });
+      loadLeads();
+      loadNewAssignedCount();
+      window.dispatchEvent(new CustomEvent("leads-assignment-updated"));
+    } catch (err: any) {
+      console.error("Failed to assign mobile number:", err);
+      alert(err.response?.data?.detail || "Failed to assign mobile number.");
+    } finally {
+      setQuickAssignSaving(false);
+    }
+  };
+
+  const handleCheckAssignment = async (id: string) => {
+    try {
+      setCheckingId(id);
+      await leadsAPI.checkAssignment(id);
+      await loadLeads();
+      await loadNewAssignedCount();
+      window.dispatchEvent(new CustomEvent("leads-assignment-updated"));
+    } catch (err: any) {
+      console.error("Failed to check assignment:", err);
+      alert(err.response?.data?.detail || "Failed to check assignment.");
+    } finally {
+      setCheckingId(null);
+    }
+  };
+
+  const handleStatusFilterChange = (nextStatus: string) => {
+    setStatusFilter(nextStatus);
+    setPage(1);
+    if (nextStatus === "new_assigned") {
+      setSearchParams({ tab: "new_assigned" });
+    } else if (searchParams.get("tab")) {
+      setSearchParams({});
+    }
+  };
+
   const filtered = [...leads].filter(l => {
     const q = search.trim().toLowerCase();
-    const matchStatus = statusFilter === "All" || l.status === statusFilter;
+    const matchStatus =
+      statusFilter === "All"
+        ? true
+        : statusFilter === "new_assigned"
+        ? l.is_assignment_checked === false
+        : l.status === statusFilter;
     if (!q) return matchStatus;
 
     const name = `${l.first_name || ""} ${l.last_name || ""}`.toLowerCase();
@@ -184,10 +306,35 @@ export function Leads() {
           {statuses.map(s => (
             <button
               key={s}
-              onClick={() => setStatusFilter(s)}
-              className={`px-2.5 py-1.5 text-[11px] font-medium transition-colors ${statusFilter === s ? "bg-primary text-white" : "text-muted-foreground hover:text-foreground hover:bg-white/5"}`}
+              onClick={() => handleStatusFilterChange(s)}
+              className={`px-2.5 py-1.5 text-[11px] font-medium transition-colors flex items-center gap-1.5 ${
+                statusFilter === s
+                  ? s === "new_assigned"
+                    ? "bg-yellow-500 text-black font-semibold"
+                    : "bg-primary text-white"
+                  : s === "new_assigned" && newAssignedCount > 0
+                  ? "text-yellow-400 bg-yellow-500/10 hover:bg-yellow-500/20"
+                  : "text-muted-foreground hover:text-foreground hover:bg-white/5"
+              }`}
             >
-              {s === "All" ? "All" : statusConfig[s]?.label || s}
+              <span>
+                {s === "All"
+                  ? "All"
+                  : s === "new_assigned"
+                  ? "New Assigned"
+                  : statusConfig[s]?.label || s}
+              </span>
+              {s === "new_assigned" && newAssignedCount > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold ${
+                    statusFilter === "new_assigned"
+                      ? "bg-black/20 text-black"
+                      : "bg-yellow-500 text-black"
+                  }`}
+                >
+                  {newAssignedCount}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -200,6 +347,14 @@ export function Leads() {
           >
             <TrendingUp size={12} /> Priority Sort
           </button>
+          {canQuickAssign && (
+            <button
+              onClick={() => setIsQuickAssignOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-yellow-500 text-black rounded hover:bg-yellow-400 transition-colors cursor-pointer"
+            >
+              <Phone size={12} /> Assign Mobile
+            </button>
+          )}
           <button onClick={handleOpenAdd} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary text-white rounded hover:bg-primary/90 transition-colors">
             <Plus size={12} /> Add Lead
           </button>
@@ -237,17 +392,41 @@ export function Leads() {
               <tbody>
                 {filtered.map(lead => {
                   const st = statusConfig[lead.status] || statusConfig.new;
-                  const initials = `${(lead.company || "?")[0]}`.toUpperCase();
+                  const initials = `${(lead.company || lead.first_name || "?")[0]}`.toUpperCase();
                   const assignedUser = users.find(u => u.id === lead.assigned_to_id);
+                  const isNewAssigned = lead.is_assignment_checked === false;
+                  const canCheckLead =
+                    isNewAssigned && (lead.assigned_to_id === currentUser?.id || canQuickAssign);
+                  const displayPhone = lead.phone || lead.mobile;
                   return (
-                    <tr key={lead.id} className="border-b border-border hover:bg-white/[0.02] transition-colors align-top">
+                    <tr
+                      key={lead.id}
+                      className={
+                        isNewAssigned
+                          ? "border-b border-yellow-500/30 bg-yellow-500/15 hover:bg-yellow-500/20 border-l-4 border-l-yellow-400 transition-colors align-top"
+                          : "border-b border-border hover:bg-white/[0.02] transition-colors align-top"
+                      }
+                    >
                       <td className="px-4 py-3">
                         <div className="flex items-start gap-2.5">
-                          <div className="w-8 h-8 rounded bg-primary/10 flex items-center justify-center text-[11px] font-mono font-bold text-primary shrink-0 mt-0.5">
+                          <div
+                            className={`w-8 h-8 rounded flex items-center justify-center text-[11px] font-mono font-bold shrink-0 mt-0.5 ${
+                              isNewAssigned
+                                ? "bg-yellow-500/25 text-yellow-300 border border-yellow-400/50"
+                                : "bg-primary/10 text-primary"
+                            }`}
+                          >
                             {initials}
                           </div>
                           <div>
-                            <p className="font-semibold text-foreground text-sm">{lead.company || "—"}</p>
+                            <div className="flex items-center gap-2">
+                              <p className="font-semibold text-foreground text-sm">{lead.company || "—"}</p>
+                              {isNewAssigned && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-yellow-500 text-black text-[9px] font-bold uppercase tracking-wide">
+                                  <BellRing size={9} /> New Assigned
+                                </span>
+                              )}
+                            </div>
                             <p className="text-[11px] text-muted-foreground mt-0.5">{lead.first_name} {lead.last_name}</p>
                           </div>
                         </div>
@@ -258,10 +437,18 @@ export function Leads() {
                             <Mail size={11} className="shrink-0" />
                             <span className="truncate max-w-[140px]" title={lead.email}>{lead.email || "—"}</span>
                           </div>
-                          {lead.phone && (
-                            <a href={`tel:${lead.phone}`} className="flex items-center gap-1.5 text-muted-foreground hover:text-primary transition-colors cursor-pointer" title="Call Number">
+                          {displayPhone && (
+                            <a
+                              href={`tel:${displayPhone}`}
+                              className={`flex items-center gap-1.5 transition-colors cursor-pointer ${
+                                isNewAssigned
+                                  ? "text-yellow-300 font-semibold hover:text-yellow-200"
+                                  : "text-muted-foreground hover:text-primary"
+                              }`}
+                              title="Call Number"
+                            >
                               <Phone size={10} />
-                              <span className="text-[11px] font-mono truncate max-w-[120px]">{lead.phone}</span>
+                              <span className="text-[11px] font-mono truncate max-w-[130px]">{displayPhone}</span>
                             </a>
                           )}
                         </div>
@@ -342,6 +529,17 @@ export function Leads() {
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-2">
+                          {canCheckLead && (
+                            <button
+                              onClick={() => handleCheckAssignment(lead.id)}
+                              disabled={checkingId === lead.id}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-yellow-500 hover:bg-yellow-400 text-black rounded text-[10px] font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                              title="Mark newly assigned number as checked"
+                            >
+                              <CheckCircle2 size={10} />
+                              {checkingId === lead.id ? "Checking..." : "Check"}
+                            </button>
+                          )}
                           {!lead.is_converted && (
                             <button 
                               onClick={async () => {
@@ -406,7 +604,7 @@ export function Leads() {
                 <div className="grid grid-cols-2 gap-4">
                   <div className="flex flex-col gap-1.5">
                     <label className="text-[11px] font-semibold text-muted-foreground">Company Name</label>
-                    <input required value={formData.company} onChange={e => setFormData({...formData, company: e.target.value})} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground" placeholder="Acme Corp" />
+                    <input value={formData.company} onChange={e => setFormData({...formData, company: e.target.value})} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground" placeholder="Acme Corp" />
                   </div>
                   <div className="flex gap-4">
                     <div className="flex-1 flex flex-col gap-1.5">
@@ -447,7 +645,7 @@ export function Leads() {
                   <div className="flex flex-col gap-1.5">
                     <label className="text-[11px] font-semibold text-muted-foreground">Status</label>
                     <select value={formData.status} onChange={e => setFormData({...formData, status: e.target.value})} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground capitalize">
-                      {statuses.filter(s => s !== "All").map(s => <option key={s} value={s}>{statusConfig[s]?.label || s}</option>)}
+                      {statuses.filter(s => s !== "All" && s !== "new_assigned").map(s => <option key={s} value={s}>{statusConfig[s]?.label || s}</option>)}
                     </select>
                   </div>
                   <div className="flex flex-col gap-1.5">
@@ -496,6 +694,114 @@ export function Leads() {
                 <button type="submit" className="px-4 py-2 text-xs font-medium bg-primary text-white rounded hover:bg-primary/90 transition-colors shadow-sm shadow-primary/20 flex items-center gap-2">
                   <CheckCircle2 size={14} />
                   {editingLeadId ? "Save Changes" : "Create Lead"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Quick Assign Mobile Modal */}
+      {isQuickAssignOpen && (
+        <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-card border border-yellow-500/40 rounded-lg shadow-xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-yellow-500/30 bg-yellow-500/10">
+              <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
+                <Phone size={15} className="text-yellow-400" />
+                Assign Mobile Number
+              </h3>
+              <button
+                onClick={() => setIsQuickAssignOpen(false)}
+                className="text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={handleQuickAssignSubmit} className="p-5 space-y-4">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[11px] font-semibold text-muted-foreground">
+                  Mobile Number <span className="text-red-400">*</span>
+                </label>
+                <input
+                  required
+                  value={quickAssignForm.mobile}
+                  onChange={e => setQuickAssignForm({ ...quickAssignForm, mobile: e.target.value })}
+                  className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs font-mono focus:outline-none focus:border-yellow-500 text-foreground"
+                  placeholder="+91 9876543210"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[11px] font-semibold text-muted-foreground">
+                  Assign to Sales Executive <span className="text-red-400">*</span>
+                </label>
+                <select
+                  required
+                  value={quickAssignForm.assigned_to_id}
+                  onChange={e => setQuickAssignForm({ ...quickAssignForm, assigned_to_id: e.target.value })}
+                  className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-yellow-500 text-foreground"
+                >
+                  <option value="">Select Sales Executive...</option>
+                  {[...users]
+                    .sort((a, b) => {
+                      const aSales = (a.role?.name || "").toLowerCase().includes("sales") ? 0 : 1;
+                      const bSales = (b.role?.name || "").toLowerCase().includes("sales") ? 0 : 1;
+                      return aSales - bSales;
+                    })
+                    .map(u => (
+                      <option key={u.id} value={u.id}>
+                        {u.first_name} {u.last_name}
+                        {u.role?.name ? ` (${u.role.name})` : ""}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[11px] font-semibold text-muted-foreground">Name (Optional)</label>
+                  <input
+                    value={quickAssignForm.first_name}
+                    onChange={e => setQuickAssignForm({ ...quickAssignForm, first_name: e.target.value })}
+                    className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-yellow-500 text-foreground"
+                    placeholder="Contact name"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[11px] font-semibold text-muted-foreground">Company (Optional)</label>
+                  <input
+                    value={quickAssignForm.company}
+                    onChange={e => setQuickAssignForm({ ...quickAssignForm, company: e.target.value })}
+                    className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-yellow-500 text-foreground"
+                    placeholder="Company"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[11px] font-semibold text-muted-foreground">Remarks (Optional)</label>
+                <textarea
+                  value={quickAssignForm.remarks}
+                  onChange={e => setQuickAssignForm({ ...quickAssignForm, remarks: e.target.value })}
+                  className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-yellow-500 text-foreground min-h-[70px]"
+                  placeholder="Any instructions or notes for the executive..."
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 pt-3 border-t border-border">
+                <button
+                  type="button"
+                  onClick={() => setIsQuickAssignOpen(false)}
+                  className="px-4 py-2 text-xs font-medium text-foreground hover:bg-secondary rounded transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={quickAssignSaving}
+                  className="px-4 py-2 text-xs font-semibold bg-yellow-500 text-black rounded hover:bg-yellow-400 transition-colors flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                >
+                  <Phone size={13} />
+                  {quickAssignSaving ? "Assigning..." : "Assign Number"}
                 </button>
               </div>
             </form>
