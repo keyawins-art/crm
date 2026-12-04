@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Users, UserCog, Shield, Trash2, Edit2, CheckCircle2, XCircle, Plus, X, Building, Save } from "lucide-react";
-import { usersAPI, rolesAPI, companySettingsAPI, resolveAssetUrl } from "../../lib/api";
+import { usersAPI, rolesAPI, companySettingsAPI } from "../../lib/api";
+import { AssetImage } from "./AssetImage";
 
 export function Admin() {
   const [activeTab, setActiveTab] = useState("users");
@@ -135,8 +136,6 @@ export function Admin() {
       setIsSavingSettings(false);
     }
   };
-
-  const getLogoUrl = (url: string) => resolveAssetUrl(url);
 
   return (
     <div className="flex flex-col h-full bg-background" style={{ fontFamily: "var(--font-sans)" }}>
@@ -275,7 +274,7 @@ export function Admin() {
               {/* Logo Section */}
               <div className="flex items-center gap-6 pb-4 border-b border-border">
                 {companySettings.logo_url ? (
-                  <img src={getLogoUrl(companySettings.logo_url)} alt="Company Logo" className="w-16 h-16 object-contain rounded border border-border bg-white" />
+                  <AssetImage src={companySettings.logo_url} alt="Company Logo" className="w-16 h-16 object-contain rounded border border-border bg-white" />
                 ) : (
                   <div className="w-16 h-16 rounded border border-dashed border-border flex items-center justify-center text-muted-foreground text-[10px]">No Logo</div>
                 )}

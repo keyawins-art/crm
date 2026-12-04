@@ -23,11 +23,15 @@ export const API_BASE_URL = getApiBaseUrl();
 
 export function resolveAssetUrl(url?: string): string {
   if (!url) return "";
-  const cleanUrl = url.replace(/^http:\/\/(localhost|127\.0\.0\.1):8000/, "");
+  let cleanUrl = url.trim().replace(/\\/g, "/");
+  cleanUrl = cleanUrl.replace(/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/, "");
   if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
     return cleanUrl;
   }
-  const normalizedPath = cleanUrl.startsWith("/") ? cleanUrl : `/${cleanUrl}`;
+  let normalizedPath = cleanUrl.startsWith("/") ? cleanUrl : `/${cleanUrl}`;
+  if (normalizedPath.startsWith("/uploads/")) {
+    normalizedPath = `/crm${normalizedPath}`;
+  }
   return API_BASE_URL ? `${API_BASE_URL}${normalizedPath}` : normalizedPath;
 }
 
