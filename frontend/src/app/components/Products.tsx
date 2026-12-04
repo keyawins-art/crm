@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Search, Plus, Package, Edit, Trash, Upload, X, Check, FileIcon } from "lucide-react";
-import { productsAPI, resolveAssetUrl } from "../../lib/api";
+import { productsAPI } from "../../lib/api";
+import { AssetImage } from "./AssetImage";
 
 export function Products() {
   const [products, setProducts] = useState<any[]>([]);
@@ -22,8 +23,6 @@ export function Products() {
     image_url: "",
     specifications: {} as Record<string, string>
   });
-
-  const getProductImageUrl = (url?: string) => resolveAssetUrl(url);
 
   const [formData, setFormData] = useState(getInitialFormState());
   const [specList, setSpecList] = useState<{key: string, value: string}[]>([]);
@@ -184,7 +183,12 @@ export function Products() {
               <div key={p.id} className="bg-card border border-border rounded-xl overflow-hidden shadow-sm hover:shadow-md transition-shadow flex flex-col group">
                 <div className="h-48 bg-secondary/30 relative flex items-center justify-center border-b border-border overflow-hidden">
                   {p.image_url ? (
-                     <img src={getProductImageUrl(p.image_url)} onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.style.display = 'none'; }} alt={p.name} className="w-full h-full object-cover" />
+                    <AssetImage
+                      src={p.image_url}
+                      alt={p.name}
+                      className="w-full h-full object-cover"
+                      fallback={<Package size={48} className="text-muted-foreground/30" />}
+                    />
                   ) : (
                     <Package size={48} className="text-muted-foreground/30" />
                   )}
@@ -306,7 +310,12 @@ export function Products() {
                     <div className="flex items-center gap-4">
                       <div className="w-24 h-24 rounded-lg bg-secondary/50 border border-border flex items-center justify-center overflow-hidden shrink-0">
                         {formData.image_url ? (
-                          <img src={getProductImageUrl(formData.image_url)} alt="Preview" className="w-full h-full object-cover" />
+                          <AssetImage
+                            src={formData.image_url}
+                            alt="Preview"
+                            className="w-full h-full object-cover"
+                            fallback={<Package size={24} className="text-muted-foreground/30" />}
+                          />
                         ) : (
                           <Package size={24} className="text-muted-foreground/30" />
                         )}
