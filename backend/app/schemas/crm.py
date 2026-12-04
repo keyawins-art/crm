@@ -2,7 +2,9 @@ from datetime import date, datetime
 from typing import Optional, Generic, TypeVar, List
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+from app.models.product import ProductCategory, ProductStatus
 
 T = TypeVar("T")
 
@@ -176,6 +178,24 @@ class LeadConversionResponse(BaseModel):
     status: str
 
 
+def _normalize_optional_text(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def _normalize_product_enum(value: Optional[str], enum_cls) -> Optional[str]:
+    cleaned = _normalize_optional_text(value)
+    if cleaned is None:
+        return None
+    upper = cleaned.upper()
+    valid_values = {member.value for member in enum_cls}
+    if upper not in valid_values:
+        raise ValueError(f"Invalid value '{value}'. Must be one of: {', '.join(sorted(valid_values))}")
+    return upper
+
+
 class ProductCreate(CRMBase):
     name: str
     code: Optional[str] = None
@@ -187,6 +207,21 @@ class ProductCreate(CRMBase):
     currency: Optional[str] = None
     image_url: Optional[str] = None
     specifications: Optional[dict] = None
+
+    @field_validator("code", "description", "image_url", mode="before")
+    @classmethod
+    def _clean_optional_fields(cls, v):
+        return _normalize_optional_text(v)
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _clean_category(cls, v):
+        return _normalize_product_enum(v, ProductCategory)
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def _clean_status(cls, v):
+        return _normalize_product_enum(v, ProductStatus)
 
 
 class ProductRead(ProductCreate):
@@ -206,6 +241,21 @@ class ProductUpdate(CRMBase):
     currency: Optional[str] = None
     image_url: Optional[str] = None
     specifications: Optional[dict] = None
+
+    @field_validator("code", "description", "image_url", mode="before")
+    @classmethod
+    def _clean_optional_fields(cls, v):
+        return _normalize_optional_text(v)
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _clean_category(cls, v):
+        return _normalize_product_enum(v, ProductCategory)
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def _clean_status(cls, v):
+        return _normalize_product_enum(v, ProductStatus)
 
 
 class OpportunityCreate(CRMBase):
