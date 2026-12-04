@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Users, UserCog, Shield, Trash2, Edit2, CheckCircle2, XCircle, Plus, X, Building, Save } from "lucide-react";
-import { usersAPI, rolesAPI, companySettingsAPI } from "../../lib/api";
+import { usersAPI, rolesAPI, companySettingsAPI, resolveAssetUrl } from "../../lib/api";
 
 export function Admin() {
   const [activeTab, setActiveTab] = useState("users");
@@ -136,11 +136,7 @@ export function Admin() {
     }
   };
 
-  const getLogoUrl = (url: string) => {
-    if (!url) return "";
-    const host = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
-    return `http://${host}:8000/${url}`;
-  };
+  const getLogoUrl = (url: string) => resolveAssetUrl(url);
 
   return (
     <div className="flex flex-col h-full bg-background" style={{ fontFamily: "var(--font-sans)" }}>

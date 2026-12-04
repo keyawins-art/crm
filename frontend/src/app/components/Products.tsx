@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Search, Plus, Package, Edit, Trash, Upload, X, Check, FileIcon } from "lucide-react";
-import { productsAPI } from "../../lib/api";
+import { productsAPI, resolveAssetUrl } from "../../lib/api";
 
 export function Products() {
   const [products, setProducts] = useState<any[]>([]);
@@ -23,14 +23,7 @@ export function Products() {
     specifications: {} as Record<string, string>
   });
 
-  const getProductImageUrl = (url?: string) => {
-    if (!url) return "";
-    let cleanUrl = url.replace(/^http:\/\/(localhost|127\.0\.0\.1):8000/, "");
-    if (cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
-      return cleanUrl;
-    }
-    return cleanUrl.startsWith("/") ? cleanUrl : `/${cleanUrl}`;
-  };
+  const getProductImageUrl = (url?: string) => resolveAssetUrl(url);
 
   const [formData, setFormData] = useState(getInitialFormState());
   const [specList, setSpecList] = useState<{key: string, value: string}[]>([]);
@@ -84,12 +77,21 @@ export function Products() {
         }
       });
       
-      const payload = { ...formData, specifications: specObj };
-      
-      // Clean empty strings to null for optional enums
-      if (!payload.category) delete payload.category;
-      if (!payload.code) delete payload.code;
-      if (!payload.description) delete payload.description;
+      const payload: Record<string, any> = {
+        ...formData,
+        status: formData.status ? formData.status.toUpperCase() : "ACTIVE",
+        specifications: specObj,
+      };
+
+      // Clean empty strings and normalize enums for backend
+      if (formData.category) {
+        payload.category = formData.category.toUpperCase();
+      } else {
+        delete payload.category;
+      }
+      if (!payload.code?.trim()) delete payload.code;
+      if (!payload.description?.trim()) delete payload.description;
+      if (!payload.image_url?.trim()) delete payload.image_url;
 
       if (editingProduct) {
         await productsAPI.update(editingProduct.id, payload);
@@ -101,9 +103,10 @@ export function Products() {
       setFormData(getInitialFormState());
       setSpecList([]);
       loadProducts();
-    } catch (err) {
+    } catch (err: any) {
       console.error("Failed to save product:", err);
-      alert("Failed to save product details.");
+      const detail = err.response?.data?.detail;
+      alert(typeof detail === "string" ? detail : "Failed to save product details.");
     }
   };
 
@@ -113,8 +116,8 @@ export function Products() {
       name: prod.name || "",
       code: prod.code || "",
       description: prod.description || "",
-      category: prod.category || "",
-      status: prod.status || "active",
+      category: prod.category ? prod.category.toLowerCase() : "",
+      status: prod.status ? prod.status.toLowerCase() : "active",
       list_price: prod.list_price || 0,
       currency: prod.currency || "INR",
       image_url: prod.image_url || "",

@@ -1252,6 +1252,9 @@ def create_product(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if payload.code and db.query(Product).filter(Product.code == payload.code).first():
+        raise HTTPException(status_code=400, detail="Product with this code already exists")
+
     obj = Product(**payload.model_dump(exclude_none=True))
     
     # Auto-assign ownership if applicable
@@ -1267,8 +1270,6 @@ def create_product(
     db.flush()
     log_audit(db, current_user, AuditAction.CREATED, obj.__class__.__name__, obj.id)
     db.commit()
-    log_audit(db, current_user, AuditAction.CREATED, obj.__class__.__name__, obj.id)
-    db.commit() # secondary commit for audit if needed, but actually we should log before commit.
     db.refresh(obj)
     return obj
 
@@ -1369,6 +1370,15 @@ def update_product(
         raise HTTPException(status_code=404, detail="Product not found")
     
     update_data = payload.model_dump(exclude_unset=True)
+    if update_data.get("code"):
+        existing_code = (
+            db.query(Product)
+            .filter(Product.code == update_data["code"], Product.id != id)
+            .first()
+        )
+        if existing_code:
+            raise HTTPException(status_code=400, detail="Product with this code already exists")
+
     for key, value in update_data.items():
         setattr(obj, key, value)
         

@@ -24,6 +24,7 @@ export default defineConfig({
       '/auth': 'http://localhost:8000',
       '/dashboard': 'http://localhost:8000',
       '/ai': 'http://localhost:8000',
+      '/uploads': 'http://localhost:8000',
     }
   },
   plugins: [
