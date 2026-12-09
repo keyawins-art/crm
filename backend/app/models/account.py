@@ -1,5 +1,5 @@
 
-from sqlalchemy import Column, String, Text, Numeric, Integer, ForeignKey, Enum as SAEnum
+from sqlalchemy import Boolean, Column, DateTime, String, Text, Numeric, Integer, ForeignKey, Enum as SAEnum
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 import enum
@@ -72,6 +72,13 @@ class Account(Base, UUIDMixin, TimestampMixin, SoftDeleteMixin):
         nullable=True,
         index=True
     )
+
+    # Assignment & Callback Reminder Tracking
+    is_assignment_checked = Column(Boolean, default=True, nullable=False, server_default="true")
+    assigned_at = Column(DateTime(timezone=True), nullable=True)
+    assignment_checked_at = Column(DateTime(timezone=True), nullable=True)
+    is_callback_reminder = Column(Boolean, default=False, nullable=False, server_default="false")
+    reminder_note = Column(Text, nullable=True)
 
     # Relationships
     owner = relationship("User", foreign_keys=[owner_id], lazy="joined")

@@ -43,8 +43,11 @@ const bottomItems = [
 export function Root() {
   const [collapsed, setCollapsed] = useState(false);
   const [search, setSearch] = useState("");
-  const [newAssignedCount, setNewAssignedCount] = useState(0);
-  const handleNewAssignedCount = useCallback((count: number) => setNewAssignedCount(count), []);
+  const [newAssignedCounts, setNewAssignedCounts] = useState({ leads: 0, accounts: 0, total: 0 });
+  const handleNewAssignedCount = useCallback(
+    (counts: { leads: number; accounts: number; total: number }) => setNewAssignedCounts(counts),
+    []
+  );
   const [theme, setTheme] = useState(() => localStorage.getItem("crm_theme") || "dark");
   const location = useLocation();
 
@@ -60,15 +63,23 @@ export function Root() {
   };
   const user = getUser();
 
-  const pageTitle = navItems.find(n => n.end ? location.pathname === n.to : location.pathname.startsWith(n.to))?.label ?? "CRM";
   const userInitials = user ? `${(user.first_name || "U")[0]}${(user.last_name || "")[0]}`.toUpperCase() : "U";
   const userName = user ? `${user.first_name || ""} ${user.last_name || ""}`.trim() : "User";
   const userRole = user?.role || "Sales Executive";
   const isAdmin = !!userRole && (userRole.toLowerCase().includes("admin") || userRole === "System Administrator");
+  const isManager = !!userRole && userRole.toLowerCase().includes("manager");
 
   const currentNavItems = isAdmin 
-    ? [...navItems, { to: "/admin", icon: Shield, label: "Admin Panel" }] 
-    : navItems;
+    ? [
+        ...navItems,
+        { to: "/executive-reports", icon: BarChart3, label: "Executive Reports" },
+        { to: "/admin", icon: Shield, label: "Admin Panel" },
+      ] 
+    : [
+        ...navItems,
+        { to: "/executive-reports", icon: BarChart3, label: isManager ? "Executive Reports" : "My Performance" },
+      ];
+  const pageTitle = currentNavItems.find(n => n.end ? location.pathname === n.to : location.pathname.startsWith(n.to))?.label ?? "CRM";
 
   return (
     <div className="flex h-screen bg-background overflow-hidden" style={{ fontFamily: "var(--font-sans)" }}>
@@ -113,14 +124,22 @@ export function Root() {
                   <>
                     <Icon size={15} className="shrink-0" />
                     {!collapsed && <span className="truncate">{label}</span>}
-                    {!collapsed && to === "/leads" && newAssignedCount > 0 && (
+                    {!collapsed && to === "/leads" && newAssignedCounts.leads > 0 && (
                       <span className="ml-auto px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-yellow-500 text-black">
-                        {newAssignedCount}
+                        {newAssignedCounts.leads}
                       </span>
                     )}
-                    {!collapsed && isActive && !(to === "/leads" && newAssignedCount > 0) && (
-                      <ChevronRight size={12} className="ml-auto opacity-60" />
+                    {!collapsed && to === "/accounts" && newAssignedCounts.accounts > 0 && (
+                      <span className="ml-auto px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-yellow-500 text-black">
+                        {newAssignedCounts.accounts}
+                      </span>
                     )}
+                    {!collapsed &&
+                      isActive &&
+                      !(to === "/leads" && newAssignedCounts.leads > 0) &&
+                      !(to === "/accounts" && newAssignedCounts.accounts > 0) && (
+                        <ChevronRight size={12} className="ml-auto opacity-60" />
+                      )}
                   </>
                 )}
               </NavLink>

@@ -27,11 +27,13 @@ class Call(Base, UUIDMixin, TimestampMixin, SoftDeleteMixin):
     created_by_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     
     # CRM Entities
+    account_id = Column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True, index=True)
     lead_id = Column(UUID(as_uuid=True), ForeignKey("leads.id", ondelete="SET NULL"), nullable=True, index=True)
     contact_id = Column(UUID(as_uuid=True), ForeignKey("contacts.id", ondelete="SET NULL"), nullable=True, index=True)
     opportunity_id = Column(UUID(as_uuid=True), ForeignKey("opportunities.id", ondelete="SET NULL"), nullable=True, index=True)
 
     created_by = relationship("User", lazy="joined")
+    account = relationship("Account", lazy="selectin")
     lead = relationship("Lead", lazy="selectin")
     contact = relationship("Contact", lazy="selectin")
     opportunity = relationship("Opportunity", lazy="selectin")
