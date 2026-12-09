@@ -89,14 +89,30 @@ export const authAPI = {
 
 // Accounts
 export const accountsAPI = {
-  list: (page = 1, size = 20) => api.get(`/crm/accounts?page=${page}&size=${size}`),
+  list: (page = 1, size = 20, params?: Record<string, string | boolean>) => {
+    const query = new URLSearchParams({ page: String(page), size: String(size) });
+    if (params) {
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== "") query.append(k, String(v));
+      });
+    }
+    return api.get(`/crm/accounts?${query.toString()}`);
+  },
   get: (id: string) => api.get(`/crm/accounts/${id}`),
   create: (data: any) => api.post("/crm/accounts", data),
   update: (id: string, data: any) => api.put(`/crm/accounts/${id}`, data),
   delete: (id: string) => api.delete(`/crm/accounts/${id}`),
+  checkDuplicatePhone: (mobile: string) =>
+    api.get("/crm/accounts/check-duplicate-phone", { params: { mobile } }),
+  sendCallbackReminder: (id: string, note?: string) =>
+    api.post(`/crm/accounts/${id}/callback-reminder`, { note }),
+  newAssigned: () => api.get("/crm/accounts/new-assigned"),
+  checkAssignment: (id: string) => api.post(`/crm/accounts/${id}/check-assignment`),
   activities: (id: string) => api.get(`/crm/accounts/${id}/activities`),
   addActivity: (id: string, data: any) => api.post(`/crm/accounts/${id}/activities`, data),
   context: (id: string) => api.get(`/crm/accounts/${id}/context`),
+  trackRecord: (id: string) => api.get(`/crm/accounts/${id}/track-record`),
+  logInteraction: (id: string, data: any) => api.post(`/crm/accounts/${id}/log-interaction`, data),
 };
 
 // Contacts
@@ -130,7 +146,12 @@ export const leadsAPI = {
     last_name?: string;
     company?: string;
     remarks?: string;
+    force_create?: boolean;
   }) => api.post("/crm/leads/quick-assign", data),
+  checkDuplicatePhone: (mobile: string) =>
+    api.get("/crm/leads/check-duplicate-phone", { params: { mobile } }),
+  sendCallbackReminder: (id: string, note?: string) =>
+    api.post(`/crm/leads/${id}/callback-reminder`, { note }),
   newAssigned: () => api.get("/crm/leads/new-assigned"),
   checkAssignment: (id: string) => api.post(`/crm/leads/${id}/check-assignment`),
   update: (id: string, data: any) => api.put(`/crm/leads/${id}`, data),
@@ -138,6 +159,8 @@ export const leadsAPI = {
   convert: (id: string, data: any) => api.post(`/crm/leads/${id}/convert`, data),
   activities: (id: string) => api.get(`/crm/leads/${id}/activities`),
   notes: (id: string) => api.get(`/crm/leads/${id}/notes`),
+  trackRecord: (id: string) => api.get(`/crm/leads/${id}/track-record`),
+  logInteraction: (id: string, data: any) => api.post(`/crm/leads/${id}/log-interaction`, data),
 };
 
 // Opportunities
@@ -164,6 +187,12 @@ export const reportsAPI = {
   sales: () => api.get("/crm/reports/sales"),
   revenue: () => api.get("/crm/reports/revenue"),
   opportunities: () => api.get("/crm/reports/opportunities"),
+  executives: (params?: { start_date?: string; end_date?: string; tz_offset_minutes?: number }) =>
+    api.get("/crm/reports/executives", { params }),
+  executiveDetail: (
+    userId: string,
+    params?: { start_date?: string; end_date?: string; tz_offset_minutes?: number }
+  ) => api.get(`/crm/reports/executive/${userId}`, { params }),
 };
 
 // Dashboard

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { X, Clock, FileText, Target, Calendar, Upload, File as FileIcon, Mic } from "lucide-react";
+import { X, Clock, FileText, Target, Calendar, Upload, File as FileIcon, Mic, MessageSquare } from "lucide-react";
 import { accountsAPI, opportunitiesAPI, quotationsAPI, tasksAPI, documentsAPI, aiAPI } from "../../lib/api";
+import { TrackRecordModal } from "./TrackRecordModal";
 
 interface Props {
   account: any;
@@ -18,6 +19,7 @@ export function Customer360Modal({ account, onClose, users }: Props) {
   const [documents, setDocuments] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploadingAudio, setUploadingAudio] = useState(false);
+  const [showFullTrackRecord, setShowFullTrackRecord] = useState(false);
 
   const [newNote, setNewNote] = useState("");
   const [newTask, setNewTask] = useState({ title: "", due_date: "", type: "follow_up" });
@@ -62,7 +64,7 @@ export function Customer360Modal({ account, onClose, users }: Props) {
     if (!newNote.trim()) return;
     try {
       await accountsAPI.addActivity(account.id, { 
-        activity_type: "call", 
+        activity_type: "CALL", 
         content: newNote,
         activity_date: new Date(activityDate).toISOString()
       });
@@ -157,9 +159,17 @@ export function Customer360Modal({ account, onClose, users }: Props) {
               {account.contact_name} • {account.phone ? <a href={`tel:${account.phone}`} className="hover:underline hover:text-primary transition-colors">{account.phone}</a> : "No Phone"} • {account.email} • {account.billing_city}
             </p>
           </div>
-          <button onClick={onClose} className="p-2 bg-secondary/50 hover:bg-secondary rounded-full transition-colors">
-            <X size={16} className="text-muted-foreground" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowFullTrackRecord(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary/90 transition-colors cursor-pointer"
+            >
+              <MessageSquare size={13} /> Full Track Record & Next Step
+            </button>
+            <button onClick={onClose} className="p-2 bg-secondary/50 hover:bg-secondary rounded-full transition-colors">
+              <X size={16} className="text-muted-foreground" />
+            </button>
+          </div>
         </div>
 
         {/* Navigation */}
@@ -341,6 +351,15 @@ export function Customer360Modal({ account, onClose, users }: Props) {
           )}
         </div>
       </div>
+
+      {showFullTrackRecord && (
+        <TrackRecordModal
+          kind="account"
+          entityId={account.id}
+          onClose={() => setShowFullTrackRecord(false)}
+          onUpdated={loadAllData}
+        />
+      )}
     </div>
   );
 }

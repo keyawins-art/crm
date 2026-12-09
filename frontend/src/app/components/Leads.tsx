@@ -2,10 +2,12 @@ import { useState, useEffect, useCallback } from "react";
 import { useSearchParams } from "react-router";
 import {
   Search, Plus, CheckCircle2,
-  Calendar, Edit2, UserPlus, MapPin, Phone, Mail, FileCheck, Sparkles, TrendingUp, BellRing
+  Calendar, Edit2, UserPlus, MapPin, Phone, Mail, FileCheck, Sparkles, TrendingUp, BellRing, AlertTriangle, Send, MessageSquare
 } from "lucide-react";
-import { leadsAPI, usersAPI, aiAPI } from "../../lib/api";
+import { accountsAPI, leadsAPI, usersAPI, aiAPI } from "../../lib/api";
 import { getUser } from "../../lib/auth";
+import { formatDateTimeParts } from "../../lib/date";
+import { TrackRecordModal } from "./TrackRecordModal";
 
 type LeadStatus = "new" | "assigned" | "in_process" | "converted" | "recycled" | "dead";
 
@@ -46,6 +48,11 @@ export function Leads() {
   // Quick Assign Mobile Modal State
   const [isQuickAssignOpen, setIsQuickAssignOpen] = useState(false);
   const [quickAssignSaving, setQuickAssignSaving] = useState(false);
+  const [duplicateMatches, setDuplicateMatches] = useState<any[]>([]);
+  const [checkingDuplicate, setCheckingDuplicate] = useState(false);
+  const [sendingReminderId, setSendingReminderId] = useState<string | null>(null);
+  const [formDuplicateMatches, setFormDuplicateMatches] = useState<any[]>([]);
+  const [trackRecordLeadId, setTrackRecordLeadId] = useState<string | null>(null);
   const [quickAssignForm, setQuickAssignForm] = useState({
     mobile: "",
     assigned_to_id: "",
@@ -197,8 +204,12 @@ export function Leads() {
     }
   };
 
-  const handleQuickAssignSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleQuickAssignSubmit = async (e?: React.FormEvent, forceCreate = false) => {
+    if (e) e.preventDefault();
+    if (!quickAssignForm.assigned_to_id) {
+      alert("Please select a Sales Executive.");
+      return;
+    }
     try {
       setQuickAssignSaving(true);
       await leadsAPI.quickAssign({
@@ -207,8 +218,10 @@ export function Leads() {
         first_name: quickAssignForm.first_name.trim() || undefined,
         company: quickAssignForm.company.trim() || undefined,
         remarks: quickAssignForm.remarks.trim() || undefined,
+        force_create: forceCreate,
       });
       setIsQuickAssignOpen(false);
+      setDuplicateMatches([]);
       setQuickAssignForm({
         mobile: "",
         assigned_to_id: "",
@@ -220,12 +233,114 @@ export function Leads() {
       loadNewAssignedCount();
       window.dispatchEvent(new CustomEvent("leads-assignment-updated"));
     } catch (err: any) {
+      const detail = err.response?.data?.detail;
+      if (err.response?.status === 409 && detail?.matches) {
+        setDuplicateMatches(detail.matches);
+        return;
+      }
       console.error("Failed to assign mobile number:", err);
-      alert(err.response?.data?.detail || "Failed to assign mobile number.");
+      alert(typeof detail === "string" ? detail : detail?.message || "Failed to assign mobile number.");
     } finally {
       setQuickAssignSaving(false);
     }
   };
+
+  const handleSendCallbackReminder = async (
+    recordId: string,
+    note?: string,
+    executiveName?: string,
+    entityType: string = "lead"
+  ) => {
+    try {
+      setSendingReminderId(recordId);
+      if (entityType === "account") {
+        await accountsAPI.sendCallbackReminder(recordId, note);
+        window.dispatchEvent(new CustomEvent("customers-assignment-updated"));
+      } else {
+        await leadsAPI.sendCallbackReminder(recordId, note);
+      }
+      setIsQuickAssignOpen(false);
+      setIsModalOpen(false);
+      setDuplicateMatches([]);
+      setFormDuplicateMatches([]);
+      setQuickAssignForm({
+        mobile: "",
+        assigned_to_id: "",
+        first_name: "",
+        company: "",
+        remarks: "",
+      });
+      await loadLeads();
+      await loadNewAssignedCount();
+      window.dispatchEvent(new CustomEvent("leads-assignment-updated"));
+      alert(`Callback reminder sent to ${executiveName || "the assigned Sales Executive"}!`);
+    } catch (err: any) {
+      console.error("Failed to send callback reminder:", err);
+      alert(err.response?.data?.detail || "Failed to send callback reminder.");
+    } finally {
+      setSendingReminderId(null);
+    }
+  };
+
+  useEffect(() => {
+    if (!isQuickAssignOpen) {
+      setDuplicateMatches([]);
+      setCheckingDuplicate(false);
+      return;
+    }
+    const digits = quickAssignForm.mobile.replace(/\D/g, "");
+    if (digits.length < 5) {
+      setDuplicateMatches([]);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        setCheckingDuplicate(true);
+        const res = await leadsAPI.checkDuplicatePhone(quickAssignForm.mobile.trim());
+        if (active) {
+          setDuplicateMatches(res.data?.matches || []);
+        }
+      } catch (err) {
+        console.error("Failed to check duplicate phone:", err);
+      } finally {
+        if (active) setCheckingDuplicate(false);
+      }
+    }, 350);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [isQuickAssignOpen, quickAssignForm.mobile]);
+
+  useEffect(() => {
+    if (!isModalOpen || editingLeadId) {
+      setFormDuplicateMatches([]);
+      return;
+    }
+    const digits = formData.phone.replace(/\D/g, "");
+    if (digits.length < 5) {
+      setFormDuplicateMatches([]);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await leadsAPI.checkDuplicatePhone(formData.phone.trim());
+        if (active) {
+          setFormDuplicateMatches(res.data?.matches || []);
+        }
+      } catch {
+        // Ignore transient check errors
+      }
+    }, 350);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [isModalOpen, editingLeadId, formData.phone]);
 
   const handleCheckAssignment = async (id: string) => {
     try {
@@ -384,6 +499,7 @@ export function Leads() {
                   <th className="px-3 py-2.5 text-left text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Source</th>
                   <th className="px-3 py-2.5 text-left text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Status & Assignee</th>
                   <th className="px-3 py-2.5 text-left text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Followup Date</th>
+                  <th className="px-3 py-2.5 text-left text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Created Date & Time</th>
                   <th className="px-3 py-2.5 text-left text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">AI Score</th>
                   <th className="px-3 py-2.5 text-left text-[10px] font-semibold text-muted-foreground uppercase tracking-wider w-48">Requirements / Remarks</th>
                   <th className="px-4 py-2.5 text-right text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Actions</th>
@@ -419,11 +535,16 @@ export function Leads() {
                             {initials}
                           </div>
                           <div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
                               <p className="font-semibold text-foreground text-sm">{lead.company || "—"}</p>
                               {isNewAssigned && (
                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-yellow-500 text-black text-[9px] font-bold uppercase tracking-wide">
                                   <BellRing size={9} /> New Assigned
+                                </span>
+                              )}
+                              {isNewAssigned && lead.is_callback_reminder && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-500 text-white text-[9px] font-bold uppercase tracking-wide">
+                                  Callback Reminder
                                 </span>
                               )}
                             </div>
@@ -484,6 +605,18 @@ export function Leads() {
                         </div>
                       </td>
                       <td className="px-3 py-3">
+                        {(() => {
+                          const dt = formatDateTimeParts(lead.created_at);
+                          if (!dt) return <span className="text-[11px] font-mono text-muted-foreground">—</span>;
+                          return (
+                            <div className="flex flex-col font-mono text-[11px] text-muted-foreground">
+                              <span>{dt.date}</span>
+                              <span className="text-[10px] text-muted-foreground/70 uppercase">{dt.time}</span>
+                            </div>
+                          );
+                        })()}
+                      </td>
+                      <td className="px-3 py-3">
                         <div className="flex flex-col gap-1">
                           {lead.ai_score !== null && lead.ai_score !== undefined ? (
                             <div className="flex items-center gap-1.5 group relative" title={lead.ai_priority_explanation}>
@@ -525,10 +658,22 @@ export function Leads() {
                           <p className="text-[10px] text-muted-foreground/70 line-clamp-1" title={lead.remarks}>
                             <span className="font-semibold text-muted-foreground">Remark:</span> {lead.remarks || "—"}
                           </p>
+                          {lead.is_callback_reminder && lead.reminder_note && (
+                            <p className="text-[10px] font-medium text-orange-400 line-clamp-2" title={lead.reminder_note}>
+                              Callback: {lead.reminder_note}
+                            </p>
+                          )}
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-2">
+                          <button
+                            onClick={() => setTrackRecordLeadId(lead.id)}
+                            className="inline-flex items-center gap-1 px-2 py-1 bg-primary/10 hover:bg-primary/20 border border-primary/20 text-primary rounded text-[10px] font-medium transition-colors cursor-pointer"
+                            title="View full track record, log call/talk & set next follow-up"
+                          >
+                            <MessageSquare size={10} /> Track
+                          </button>
                           {canCheckLead && (
                             <button
                               onClick={() => handleCheckAssignment(lead.id)}
@@ -631,6 +776,38 @@ export function Leads() {
                     <label className="text-[11px] font-semibold text-muted-foreground">Contact / Phone</label>
                     <input value={formData.phone} onChange={e => setFormData({...formData, phone: e.target.value})} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground" placeholder="+1 234 567 890" />
                   </div>
+                  {!editingLeadId && formDuplicateMatches.length > 0 && (
+                    <div className="col-span-2 p-3 rounded-lg border border-amber-500/50 bg-amber-500/10 space-y-2">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-amber-400">
+                        <AlertTriangle size={14} />
+                        <span>This number already exists with an executive:</span>
+                      </div>
+                      {formDuplicateMatches.map((m) => (
+                        <div key={m.id} className="flex items-center justify-between gap-2 text-[11px] bg-background/40 px-2.5 py-2 rounded border border-amber-500/30">
+                          <div className="min-w-0">
+                            <p className="font-medium text-foreground truncate">
+                              {m.assigned_to_name || "Unassigned"}
+                              {m.assigned_to_email ? ` (${m.assigned_to_email})` : ""}
+                            </p>
+                            <p className="text-[10px] text-muted-foreground truncate">
+                              {m.entity_type === "account" ? "Customer" : "Lead"}: {m.full_name} • Status: {m.status || "NEW"}
+                            </p>
+                          </div>
+                          {m.assigned_to_id && canQuickAssign && (
+                            <button
+                              type="button"
+                              onClick={() => handleSendCallbackReminder(m.id, formData.remarks.trim() || undefined, m.assigned_to_name, m.entity_type || "lead")}
+                              disabled={sendingReminderId === m.id}
+                              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-black text-[10px] font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                            >
+                              <Send size={10} />
+                              {sendingReminderId === m.id ? "Sending..." : "Send Callback Reminder"}
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <div className="col-span-2 flex flex-col gap-1.5">
                     <label className="text-[11px] font-semibold text-muted-foreground">Address</label>
                     <textarea value={formData.address} onChange={e => setFormData({...formData, address: e.target.value})} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground min-h-[60px]" placeholder="Full address..." />
@@ -716,7 +893,7 @@ export function Leads() {
                 ✕
               </button>
             </div>
-            <form onSubmit={handleQuickAssignSubmit} className="p-5 space-y-4">
+            <form onSubmit={(e) => handleQuickAssignSubmit(e, false)} className="p-5 space-y-4 max-h-[80vh] overflow-y-auto">
               <div className="flex flex-col gap-1.5">
                 <label className="text-[11px] font-semibold text-muted-foreground">
                   Mobile Number <span className="text-red-400">*</span>
@@ -728,14 +905,71 @@ export function Leads() {
                   className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs font-mono focus:outline-none focus:border-yellow-500 text-foreground"
                   placeholder="+91 9876543210"
                 />
+                {checkingDuplicate && (
+                  <span className="text-[10px] text-muted-foreground">Checking existing assignments...</span>
+                )}
               </div>
+
+              {duplicateMatches.length > 0 && (
+                <div className="p-3 rounded-lg border border-amber-500/60 bg-amber-500/15 space-y-2.5">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle size={15} className="text-amber-400 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs font-semibold text-amber-300">
+                        Warning: This number is already assigned!
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        This number already exists with the Sales Executive below. You can send a callback reminder directly to them.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    {duplicateMatches.map((m) => (
+                      <div
+                        key={m.id}
+                        className="p-2.5 rounded bg-background/60 border border-amber-500/30 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-foreground truncate">
+                            {m.assigned_to_name || "Unassigned"}
+                          </p>
+                          <p className="text-[10px] text-muted-foreground truncate">
+                            {m.entity_type === "account" ? "Customer • " : "Lead • "}
+                            {m.assigned_to_email || m.full_name} • {m.status || "NEW"}
+                          </p>
+                        </div>
+                        {m.assigned_to_id ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSendCallbackReminder(
+                                m.id,
+                                quickAssignForm.remarks.trim() || undefined,
+                                m.assigned_to_name,
+                                m.entity_type || "lead"
+                              )
+                            }
+                            disabled={sendingReminderId === m.id}
+                            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-black text-[11px] font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                          >
+                            <Send size={11} />
+                            {sendingReminderId === m.id ? "Sending..." : "Send Callback Reminder"}
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-muted-foreground">No owner</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="flex flex-col gap-1.5">
                 <label className="text-[11px] font-semibold text-muted-foreground">
-                  Assign to Sales Executive <span className="text-red-400">*</span>
+                  Assign to Sales Executive {duplicateMatches.length === 0 && <span className="text-red-400">*</span>}
                 </label>
                 <select
-                  required
+                  required={duplicateMatches.length === 0}
                   value={quickAssignForm.assigned_to_id}
                   onChange={e => setQuickAssignForm({ ...quickAssignForm, assigned_to_id: e.target.value })}
                   className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-yellow-500 text-foreground"
@@ -778,12 +1012,12 @@ export function Leads() {
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <label className="text-[11px] font-semibold text-muted-foreground">Remarks (Optional)</label>
+                <label className="text-[11px] font-semibold text-muted-foreground">Remarks / Reminder Note (Optional)</label>
                 <textarea
                   value={quickAssignForm.remarks}
                   onChange={e => setQuickAssignForm({ ...quickAssignForm, remarks: e.target.value })}
                   className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-yellow-500 text-foreground min-h-[70px]"
-                  placeholder="Any instructions or notes for the executive..."
+                  placeholder="Instructions or callback reminder note for the executive..."
                 />
               </div>
 
@@ -795,18 +1029,41 @@ export function Leads() {
                 >
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  disabled={quickAssignSaving}
-                  className="px-4 py-2 text-xs font-semibold bg-yellow-500 text-black rounded hover:bg-yellow-400 transition-colors flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                >
-                  <Phone size={13} />
-                  {quickAssignSaving ? "Assigning..." : "Assign Number"}
-                </button>
+                {duplicateMatches.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => handleQuickAssignSubmit(undefined, true)}
+                    disabled={quickAssignSaving || !quickAssignForm.assigned_to_id}
+                    className="px-4 py-2 text-xs font-medium border border-border text-muted-foreground hover:text-foreground hover:bg-white/5 rounded transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    {quickAssignSaving ? "Assigning..." : "Assign Anyway (New)"}
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={quickAssignSaving}
+                    className="px-4 py-2 text-xs font-semibold bg-yellow-500 text-black rounded hover:bg-yellow-400 transition-colors flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Phone size={13} />
+                    {quickAssignSaving ? "Assigning..." : "Assign Number"}
+                  </button>
+                )}
               </div>
             </form>
           </div>
         </div>
+      )}
+
+      {trackRecordLeadId && (
+        <TrackRecordModal
+          kind="lead"
+          entityId={trackRecordLeadId}
+          onClose={() => setTrackRecordLeadId(null)}
+          onUpdated={() => {
+            loadLeads();
+            loadNewAssignedCount();
+          }}
+        />
       )}
     </div>
   );

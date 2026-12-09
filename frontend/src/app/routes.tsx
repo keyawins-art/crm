@@ -21,6 +21,7 @@ import { Workflows } from "./components/Workflows";
 import { Integrations } from "./components/Integrations";
 import { Notifications } from "./components/Notifications";
 import { Admin } from "./components/Admin";
+import { ExecutiveReports } from "./components/ExecutiveReports";
 import { Settings } from "./components/Settings";
 import { Products } from "./components/Products";
 import { AIWorkspace } from "./components/AIWorkspace";
@@ -85,6 +86,10 @@ export const router = createBrowserRouter([
             <Admin />
           </AdminGuard>
         ) 
+      },
+      {
+        path: "executive-reports",
+        element: <ExecutiveReports />,
       },
       { path: "*", element: <Navigate to="/" replace /> },
     ],

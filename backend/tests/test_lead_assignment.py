@@ -89,3 +89,45 @@ def test_quick_assign_mobile_and_check_flow(client: TestClient, admin_token: str
     after_check_resp = client.get("/crm/leads/new-assigned", headers=exec1_headers)
     assert after_check_resp.status_code == 200
     assert all(item["id"] != lead_id for item in after_check_resp.json())
+
+    # Duplicate phone check with different formatting matches existing lead & executive
+    dup_check = client.get(
+        "/crm/leads/check-duplicate-phone",
+        headers=admin_headers,
+        params={"mobile": "98765-43210"},
+    )
+    assert dup_check.status_code == 200
+    dup_data = dup_check.json()
+    assert dup_data["exists"] is True
+    assert any(m["id"] == lead_id and m["assigned_to_id"] == exec1_id for m in dup_data["matches"])
+
+    # Quick-assign without force_create returns 409 Conflict with match details
+    conflict_resp = client.post(
+        "/crm/leads/quick-assign",
+        headers=admin_headers,
+        json={"mobile": "9876543210", "assigned_to_id": exec1_id},
+    )
+    assert conflict_resp.status_code == 409
+
+    # Admin sends callback reminder to existing executive
+    reminder_resp = client.post(
+        f"/crm/leads/{lead_id}/callback-reminder",
+        headers=admin_headers,
+        json={"note": "Client asked for callback today"},
+    )
+    assert reminder_resp.status_code == 200
+    reminded = reminder_resp.json()
+    assert reminded["is_assignment_checked"] is False
+    assert reminded["is_callback_reminder"] is True
+    assert reminded["reminder_note"] == "Client asked for callback today"
+
+    # Sales Executive 1 sees it back in /crm/leads/new-assigned
+    re_popup_resp = client.get("/crm/leads/new-assigned", headers=exec1_headers)
+    assert re_popup_resp.status_code == 200
+    assert any(item["id"] == lead_id and item["is_callback_reminder"] is True for item in re_popup_resp.json())
+
+    # Checking again clears both is_assignment_checked and is_callback_reminder
+    recheck_resp = client.post(f"/crm/leads/{lead_id}/check-assignment", headers=exec1_headers)
+    assert recheck_resp.status_code == 200
+    assert recheck_resp.json()["is_assignment_checked"] is True
+    assert recheck_resp.json()["is_callback_reminder"] is False

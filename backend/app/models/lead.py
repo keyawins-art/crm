@@ -115,6 +115,8 @@ class Lead(Base, UUIDMixin, TimestampMixin, SoftDeleteMixin):
     is_assignment_checked = Column(Boolean, default=True, nullable=False, index=True)
     assigned_at = Column(DateTime(timezone=True), nullable=True)
     assignment_checked_at = Column(DateTime(timezone=True), nullable=True)
+    is_callback_reminder = Column(Boolean, default=False, nullable=False)
+    reminder_note = Column(Text, nullable=True)
 
     # Foreign Keys
     source_id = Column(UUID(as_uuid=True), ForeignKey("lead_sources.id", ondelete="SET NULL"), nullable=True, index=True)
@@ -123,7 +125,7 @@ class Lead(Base, UUIDMixin, TimestampMixin, SoftDeleteMixin):
     assigned_to_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     created_by_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
-    # Relationships
+    # Relationships    
     source_obj = relationship("LeadSource", back_populates="leads", lazy="joined")
     account = relationship("Account", back_populates="leads", foreign_keys=[account_id], lazy="joined")
     contact = relationship("Contact", back_populates="leads", foreign_keys=[contact_id], lazy="joined")

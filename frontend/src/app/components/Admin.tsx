@@ -1,10 +1,12 @@
 import { useState, useEffect } from "react";
-import { Users, UserCog, Shield, Trash2, Edit2, CheckCircle2, XCircle, Plus, X, Building, Save } from "lucide-react";
+import { Users, UserCog, Shield, Trash2, Edit2, CheckCircle2, XCircle, Plus, X, Building, Save, BarChart3 } from "lucide-react";
 import { usersAPI, rolesAPI, companySettingsAPI } from "../../lib/api";
 import { AssetImage } from "./AssetImage";
+import { ExecutiveReports } from "./ExecutiveReports";
 
 export function Admin() {
-  const [activeTab, setActiveTab] = useState("users");
+  const [activeTab, setActiveTab] = useState<"users" | "reports" | "company">("users");
+  const [selectedReportUserId, setSelectedReportUserId] = useState<string>("");
   const [users, setUsers] = useState<any[]>([]);
   const [roles, setRoles] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -146,8 +148,9 @@ export function Admin() {
         
         {/* Tab Switchers */}
         <div className="flex gap-1 ml-6 border border-border rounded p-0.5 bg-secondary/30">
-          <button onClick={() => setActiveTab("users")} className={`px-3 py-1 rounded text-xs font-medium transition-colors ${activeTab === "users" ? "bg-primary text-white" : "text-muted-foreground hover:text-foreground"}`}>Employees</button>
-          <button onClick={() => setActiveTab("company")} className={`px-3 py-1 rounded text-xs font-medium transition-colors ${activeTab === "company" ? "bg-primary text-white" : "text-muted-foreground hover:text-foreground"}`}>Company Profile</button>
+          <button onClick={() => setActiveTab("users")} className={`px-3 py-1 rounded text-xs font-medium transition-colors cursor-pointer ${activeTab === "users" ? "bg-primary text-white" : "text-muted-foreground hover:text-foreground"}`}>Employees</button>
+          <button onClick={() => setActiveTab("reports")} className={`px-3 py-1 rounded text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 ${activeTab === "reports" ? "bg-primary text-white" : "text-muted-foreground hover:text-foreground"}`}><BarChart3 size={12} /> Executive Reports</button>
+          <button onClick={() => setActiveTab("company")} className={`px-3 py-1 rounded text-xs font-medium transition-colors cursor-pointer ${activeTab === "company" ? "bg-primary text-white" : "text-muted-foreground hover:text-foreground"}`}>Company Profile</button>
         </div>
 
         <div className="ml-auto">
@@ -159,8 +162,10 @@ export function Admin() {
         </div>
       </div>
 
-      <div className="flex-1 overflow-auto p-6">
-        {activeTab === "users" ? (
+      <div className={activeTab === "reports" ? "flex-1 overflow-hidden flex flex-col" : "flex-1 overflow-auto p-6"}>
+        {activeTab === "reports" ? (
+          <ExecutiveReports initialExecutiveId={selectedReportUserId} embedded />
+        ) : activeTab === "users" ? (
           <div className="rounded border border-border bg-card animate-in fade-in duration-200">
             <div className="px-4 py-3 border-b border-border">
               <h3 className="text-xs font-semibold text-foreground">User Management</h3>
@@ -241,6 +246,16 @@ export function Admin() {
                           </div>
                         ) : (
                           <div className="flex items-center justify-end gap-2">
+                            <button
+                              onClick={() => {
+                                setSelectedReportUserId(user.id);
+                                setActiveTab("reports");
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-primary/10 text-primary hover:bg-primary/20 text-[10px] font-medium transition-colors cursor-pointer"
+                              title="View Executive Activity, Calls, Deals & Customer Track Record"
+                            >
+                              <BarChart3 size={12} /> Report
+                            </button>
                             <button onClick={() => handleEdit(user)} className="text-muted-foreground hover:text-primary transition-colors">
                               <Edit2 size={14} />
                             </button>

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { X, Clock, FileText, Target, Calendar } from "lucide-react";
+import { X, Clock, FileText, Target, Calendar, Activity } from "lucide-react";
 import { opportunitiesAPI, quotationsAPI, tasksAPI, authAPI } from "../../lib/api";
+import { TrackRecordModal } from "./TrackRecordModal";
 
 interface Props {
   deal: any;
@@ -9,6 +10,7 @@ interface Props {
 
 export function Deal360Modal({ deal, onClose }: Props) {
   const [activeTab, setActiveTab] = useState<"overview" | "quotes" | "tasks">("overview");
+  const [showTrackRecord, setShowTrackRecord] = useState(false);
 
   const [activities, setActivities] = useState<any[]>([]);
   const [quotations, setQuotations] = useState<any[]>([]);
@@ -113,9 +115,19 @@ export function Deal360Modal({ deal, onClose }: Props) {
               {fmt(deal.amount)} • Stage: {deal.stage.replace("_", " ")} • Close Date: {new Date(deal.close_date).toLocaleDateString('en-GB')}
             </p>
           </div>
-          <button onClick={onClose} className="p-2 bg-secondary/50 hover:bg-secondary rounded-full transition-colors">
-            <X size={16} className="text-muted-foreground" />
-          </button>
+          <div className="flex items-center gap-2">
+            {deal.account_id && (
+              <button
+                onClick={() => setShowTrackRecord(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-primary/15 text-primary border border-primary/30 rounded-lg hover:bg-primary/25 transition-colors cursor-pointer"
+              >
+                <Activity size={13} /> Customer Track Record
+              </button>
+            )}
+            <button onClick={onClose} className="p-2 bg-secondary/50 hover:bg-secondary rounded-full transition-colors">
+              <X size={16} className="text-muted-foreground" />
+            </button>
+          </div>
         </div>
 
         {/* Navigation */}
@@ -245,6 +257,17 @@ export function Deal360Modal({ deal, onClose }: Props) {
           )}
         </div>
       </div>
+
+      {showTrackRecord && deal.account_id && (
+        <TrackRecordModal
+          kind="account"
+          entityId={deal.account_id}
+          onClose={() => {
+            setShowTrackRecord(false);
+            loadAllData();
+          }}
+        />
+      )}
     </div>
   );
 }

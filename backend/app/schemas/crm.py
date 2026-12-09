@@ -42,6 +42,21 @@ class AccountCreate(CRMBase):
 
 class AccountRead(AccountCreate):
     id: UUID
+    is_assignment_checked: Optional[bool] = True
+    assigned_at: Optional[datetime] = None
+    assignment_checked_at: Optional[datetime] = None
+    is_callback_reminder: Optional[bool] = False
+    reminder_note: Optional[str] = None
+    last_discussion_note: Optional[str] = None
+    last_discussion_outcome: Optional[str] = None
+    last_discussion_at: Optional[datetime] = None
+    active_deal_name: Optional[str] = None
+    active_deal_stage: Optional[str] = None
+    active_deal_amount: Optional[float] = None
+    next_action: Optional[str] = None
+    next_followup_date: Optional[datetime] = None
+    is_followup_overdue: Optional[bool] = False
+    interactions_count: Optional[int] = 0
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
     owner: Optional["UserRead"] = None
@@ -127,6 +142,8 @@ class LeadRead(LeadCreate):
     is_assignment_checked: Optional[bool] = True
     assigned_at: Optional[datetime] = None
     assignment_checked_at: Optional[datetime] = None
+    is_callback_reminder: Optional[bool] = False
+    reminder_note: Optional[str] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
@@ -161,6 +178,30 @@ class LeadQuickAssignRequest(CRMBase):
     last_name: Optional[str] = None
     company: Optional[str] = None
     remarks: Optional[str] = None
+    force_create: bool = False
+
+
+class DuplicateLeadMatch(CRMBase):
+    id: UUID
+    entity_type: str = "lead"
+    full_name: str
+    company: Optional[str] = None
+    phone: Optional[str] = None
+    mobile: Optional[str] = None
+    status: Optional[str] = None
+    assigned_to_id: Optional[UUID] = None
+    assigned_to_name: Optional[str] = None
+    assigned_to_email: Optional[str] = None
+    created_at: Optional[datetime] = None
+
+
+class DuplicatePhoneCheckResponse(CRMBase):
+    exists: bool
+    matches: List[DuplicateLeadMatch] = []
+
+
+class LeadCallbackReminderRequest(CRMBase):
+    note: Optional[str] = None
 
 
 class LeadConvert(CRMBase):
@@ -461,6 +502,19 @@ class AuditLogRead(BaseModel):
     created_at: datetime
     
     model_config = ConfigDict(from_attributes=True)
+
+
+class TrackInteractionCreate(CRMBase):
+    interaction_type: str = "call"
+    outcome: Optional[str] = None
+    subject: Optional[str] = None
+    notes: str = Field(..., min_length=1)
+    duration_seconds: Optional[int] = Field(None, ge=0)
+    interaction_at: Optional[datetime] = None
+    next_action: Optional[str] = None
+    next_followup_date: Optional[datetime] = None
+    lead_status: Optional[str] = None
+
 
 AccountRead.model_rebuild()
 UserRead.model_rebuild()

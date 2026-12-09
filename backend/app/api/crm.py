@@ -4,11 +4,13 @@ from app.models.audit import NotificationType
 from app.schemas.activity import ActivityCreate, ActivityRead
 from datetime import date, datetime, timedelta, timezone
 import math
+import re
 from typing import List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Depends, HTTPException, Query, status, BackgroundTasks, UploadFile, File
 from fastapi.responses import StreamingResponse
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.db.database import SessionLocal
@@ -17,8 +19,10 @@ from app.api.auth import get_current_user
 from app.core.email import send_email
 from app.core.workflow import execute_workflows
 from app.core.security import get_password_hash
-from app.models.lead import LeadStatus, LeadNote, LeadActivity
+from app.models.lead import LeadStatus, LeadNote, LeadActivity, ActivityType, ActivityOutcome
 from app.models.opportunity import OpportunityStage, QuotationItem
+from app.models.call import Call, CallType
+from app.models.task import Task, TaskStatus, TaskPriority, TaskType
 from app.models.audit import AuditLog, AuditAction
 from app.models.activity import TimelineActivity
 from app.models import (
@@ -36,7 +40,7 @@ from app.schemas.company_settings import CompanySettingsRead, CompanySettingsUpd
 from app.schemas.crm import (
     AccountCreate, AccountRead, AccountUpdate,
     ContactCreate, ContactRead, ContactUpdate,
-    LeadCreate, LeadRead, LeadUpdate, LeadConvert, LeadConversionResponse, LeadQuickAssignRequest, LeadNoteCreate, LeadNoteRead, LeadActivityCreate, LeadActivityRead, DashboardRead, KPIRead, MonthlyLeadChart, RevenueChart, FunnelChart, AuditLogRead,
+    LeadCreate, LeadRead, LeadUpdate, LeadConvert, LeadConversionResponse, LeadQuickAssignRequest, DuplicateLeadMatch, DuplicatePhoneCheckResponse, LeadCallbackReminderRequest, LeadNoteCreate, LeadNoteRead, LeadActivityCreate, LeadActivityRead, TrackInteractionCreate, DashboardRead, KPIRead, MonthlyLeadChart, RevenueChart, FunnelChart, AuditLogRead,
     OpportunityCreate, OpportunityRead, OpportunityUpdate,
     ProductCreate, ProductRead, ProductUpdate,
     QuotationCreate, QuotationRead, QuotationUpdate,
@@ -175,6 +179,12 @@ def create_account(
     if hasattr(obj, 'created_by_id') and not getattr(obj, 'created_by_id', None):
         obj.created_by_id = current_user.id
 
+    if obj.owner_id and obj.owner_id != current_user.id:
+        obj.is_assignment_checked = False
+        obj.assigned_at = datetime.now(timezone.utc)
+    else:
+        obj.is_assignment_checked = True
+
     try:
         db.add(obj)
         db.flush()
@@ -198,6 +208,14 @@ def create_account(
             db.flush()
 
         log_audit(db, current_user, AuditAction.CREATED, obj.__class__.__name__, obj.id)
+        if obj.owner_id and obj.owner_id != current_user.id:
+            send_notification(
+                db=db,
+                user_id=obj.owner_id,
+                title="Customer Assigned",
+                message=f"You have been assigned a new customer: {obj.name}",
+                type=NotificationType.INFO,
+            )
         db.commit()
         db.refresh(obj)
     except Exception as e:
@@ -214,6 +232,173 @@ def create_account(
     return obj
 
 
+def _enrich_account_summaries(db: Session, accounts: List[Account]) -> List[dict]:
+    """Attach latest discussion, deal progress, and next follow-up info to Account rows."""
+    if not accounts:
+        return []
+
+    acc_ids = [a.id for a in accounts]
+    now_utc = datetime.now(timezone.utc)
+
+    linked_leads = (
+        db.query(Lead)
+        .filter(
+            Lead.is_deleted == False,
+            or_(Lead.converted_account_id.in_(acc_ids), Lead.account_id.in_(acc_ids)),
+        )
+        .all()
+    )
+    leads_by_acc: dict = {}
+    lead_to_acc: dict = {}
+    for l in linked_leads:
+        aid = l.converted_account_id or l.account_id
+        if aid:
+            leads_by_acc.setdefault(aid, []).append(l)
+            lead_to_acc[l.id] = aid
+    lead_ids = [l.id for l in linked_leads]
+
+    contacts = (
+        db.query(Contact)
+        .filter(Contact.account_id.in_(acc_ids), Contact.is_deleted == False)
+        .all()
+    )
+    contact_to_acc = {c.id: c.account_id for c in contacts}
+    contact_ids = [c.id for c in contacts]
+
+    opps = (
+        db.query(Opportunity)
+        .filter(Opportunity.account_id.in_(acc_ids), Opportunity.is_deleted == False)
+        .order_by(Opportunity.updated_at.desc())
+        .all()
+    )
+    opps_by_acc: dict = {}
+    opp_to_acc: dict = {}
+    for o in opps:
+        if o.account_id:
+            opps_by_acc.setdefault(o.account_id, []).append(o)
+            opp_to_acc[o.id] = o.account_id
+    opp_ids = [o.id for o in opps]
+
+    # Calls linked directly to account, its contacts, leads, or deals
+    call_filters = [Call.account_id.in_(acc_ids)]
+    if contact_ids:
+        call_filters.append(Call.contact_id.in_(contact_ids))
+    if lead_ids:
+        call_filters.append(Call.lead_id.in_(lead_ids))
+    if opp_ids:
+        call_filters.append(Call.opportunity_id.in_(opp_ids))
+    calls = (
+        db.query(Call)
+        .filter(Call.is_deleted == False, or_(*call_filters))
+        .order_by(Call.created_at.desc())
+        .all()
+    )
+
+    calls_by_acc: dict = {}
+    for c in calls:
+        aid = (
+            c.account_id
+            or (contact_to_acc.get(c.contact_id) if c.contact_id else None)
+            or (lead_to_acc.get(c.lead_id) if c.lead_id else None)
+            or (opp_to_acc.get(c.opportunity_id) if c.opportunity_id else None)
+        )
+        if aid:
+            calls_by_acc.setdefault(aid, []).append(c)
+
+    # Timeline activities
+    tl_filters = [(TimelineActivity.entity_type == "accounts") & (TimelineActivity.entity_id.in_(acc_ids))]
+    if lead_ids:
+        tl_filters.append((TimelineActivity.entity_type == "leads") & (TimelineActivity.entity_id.in_(lead_ids)))
+    if opp_ids:
+        tl_filters.append((TimelineActivity.entity_type == "opportunities") & (TimelineActivity.entity_id.in_(opp_ids)))
+    tl_acts = (
+        db.query(TimelineActivity)
+        .filter(or_(*tl_filters))
+        .order_by(TimelineActivity.created_at.desc())
+        .all()
+    )
+    tl_by_acc: dict = {}
+    for ta in tl_acts:
+        aid = None
+        if ta.entity_type == "accounts":
+            aid = ta.entity_id
+        elif ta.entity_type == "leads":
+            aid = lead_to_acc.get(ta.entity_id)
+        elif ta.entity_type == "opportunities":
+            aid = opp_to_acc.get(ta.entity_id)
+        if aid:
+            tl_by_acc.setdefault(aid, []).append(ta)
+
+    # Pending Tasks
+    task_filters = [Task.account_id.in_(acc_ids)]
+    if lead_ids:
+        task_filters.append(Task.lead_id.in_(lead_ids))
+    if opp_ids:
+        task_filters.append(Task.opportunity_id.in_(opp_ids))
+    tasks = (
+        db.query(Task)
+        .filter(
+            Task.is_deleted == False,
+            Task.status.in_([TaskStatus.PENDING, TaskStatus.IN_PROGRESS]),
+            or_(*task_filters),
+        )
+        .order_by(Task.due_date.asc().nullslast())
+        .all()
+    )
+    tasks_by_acc: dict = {}
+    for t in tasks:
+        aid = (
+            t.account_id
+            or (lead_to_acc.get(t.lead_id) if t.lead_id else None)
+            or (opp_to_acc.get(t.opportunity_id) if t.opportunity_id else None)
+        )
+        if aid:
+            tasks_by_acc.setdefault(aid, []).append(t)
+
+    enriched: List[dict] = []
+    for acc in accounts:
+        data = AccountRead.model_validate(acc).model_dump()
+        acc_calls = calls_by_acc.get(acc.id, [])
+        acc_tl = tl_by_acc.get(acc.id, [])
+        acc_deals = opps_by_acc.get(acc.id, [])
+        acc_tasks = tasks_by_acc.get(acc.id, [])
+
+        disc_candidates = []
+        if acc_calls:
+            c0 = acc_calls[0]
+            ts = _ts_utc(c0.created_at) or datetime.min.replace(tzinfo=timezone.utc)
+            disc_candidates.append((ts, c0.notes or c0.outcome or "Call logged", c0.outcome, c0.created_at))
+        if acc_tl:
+            t0 = acc_tl[0]
+            dt_val = t0.activity_date or t0.created_at
+            ts = _ts_utc(dt_val) or datetime.min.replace(tzinfo=timezone.utc)
+            disc_candidates.append((ts, t0.content, _enum_val(t0.activity_type, "NOTE").lower(), dt_val))
+        disc_candidates.sort(key=lambda item: item[0], reverse=True)
+
+        if disc_candidates:
+            data["last_discussion_note"] = disc_candidates[0][1]
+            data["last_discussion_outcome"] = disc_candidates[0][2]
+            data["last_discussion_at"] = disc_candidates[0][3]
+
+        if acc_deals:
+            top_deal = acc_deals[0]
+            data["active_deal_name"] = top_deal.name
+            data["active_deal_stage"] = _enum_val(top_deal.stage, "PROSPECTING").lower()
+            data["active_deal_amount"] = float(top_deal.amount or 0)
+
+        if acc_tasks:
+            nt = acc_tasks[0]
+            due_utc = _ts_utc(nt.due_date)
+            data["next_action"] = nt.title
+            data["next_followup_date"] = nt.due_date
+            data["is_followup_overdue"] = bool(due_utc and due_utc < now_utc)
+
+        data["interactions_count"] = len(acc_calls) + len(acc_tl)
+        enriched.append(data)
+
+    return enriched
+
+
 @router.get("/accounts", response_model=PaginatedResponse[AccountRead])
 def list_accounts(
     request: Request,
@@ -227,10 +412,14 @@ def list_accounts(
     search: Optional[str] = None,
     industry: Optional[str] = None,
     type: Optional[str] = None,
+    is_assignment_checked: Optional[bool] = None,
 ):
     query = db.query(Account)
     if not include_deleted:
         query = query.filter(Account.is_deleted == False)
+
+    if is_assignment_checked is not None:
+        query = query.filter(Account.is_assignment_checked == is_assignment_checked)
 
     # RLS Enforcement
     if current_user.role and current_user.role.name == "Sales Executive":
@@ -247,7 +436,7 @@ def list_accounts(
 
     if search:
         search_filters = []
-        for field in ['name', 'first_name', 'last_name', 'email', 'phone', 'company', 'subject']:
+        for field in ['name', 'first_name', 'last_name', 'email', 'phone', 'company', 'subject', 'contact_name']:
             if hasattr(Account, field):
                 search_filters.append(getattr(Account, field).ilike(f"%{search}%"))
         if search_filters:
@@ -255,7 +444,7 @@ def list_accounts(
             query = query.filter(or_(*search_filters))
 
     # Dynamic Field Filtering
-    known_params = {"page", "size", "sort", "order", "include_deleted", "search"}
+    known_params = {"page", "size", "sort", "order", "include_deleted", "search", "is_assignment_checked"}
     for key, value in request.query_params.items():
         if key not in known_params and hasattr(Account, key):
             query = query.filter(getattr(Account, key) == value)
@@ -282,12 +471,130 @@ def list_accounts(
     
     import math
     return {
-        "items": items,
+        "items": _enrich_account_summaries(db, items),
         "page": page,
         "size": size,
         "total": total,
         "pages": math.ceil(total / size) if size > 0 else 0
     }
+
+
+@router.get("/accounts/check-duplicate-phone", response_model=DuplicatePhoneCheckResponse)
+def check_duplicate_account_phone(
+    mobile: str = Query(..., min_length=5, description="Mobile/phone number to check"),
+    current_user: User = Depends(require_permission("accounts:read")),
+    db: Session = Depends(get_db),
+):
+    """Check whether a mobile/phone number already exists on any active Customer or Lead."""
+    matches = _find_all_duplicate_phone_matches(db, mobile)
+    return DuplicatePhoneCheckResponse(
+        exists=len(matches) > 0,
+        matches=matches,
+    )
+
+
+@router.get("/accounts/new-assigned", response_model=List[AccountRead])
+def list_new_assigned_accounts(
+    current_user: User = Depends(require_permission("accounts:read")),
+    db: Session = Depends(get_db),
+):
+    """Return unchecked newly assigned or callback-reminded customers for the current user."""
+    items = (
+        db.query(Account)
+        .filter(
+            Account.is_deleted == False,
+            Account.owner_id == current_user.id,
+            Account.is_assignment_checked == False,
+        )
+        .order_by(Account.assigned_at.desc().nullslast(), Account.created_at.desc())
+        .all()
+    )
+    return _enrich_account_summaries(db, items)
+
+
+@router.post("/accounts/{id}/check-assignment", response_model=AccountRead)
+def check_account_assignment(
+    id: UUID,
+    current_user: User = Depends(require_permission("accounts:read")),
+    db: Session = Depends(get_db),
+):
+    """Mark a newly assigned or callback-reminded customer as checked."""
+    obj = db.query(Account).filter(Account.id == id, Account.is_deleted == False).first()
+    if not obj:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    if obj.owner_id != current_user.id and not _is_admin_or_manager(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the assigned executive or an admin can check this customer.",
+        )
+
+    if not obj.is_assignment_checked or obj.is_callback_reminder:
+        obj.is_assignment_checked = True
+        obj.is_callback_reminder = False
+        obj.assignment_checked_at = datetime.now(timezone.utc)
+        log_audit(db, current_user, AuditAction.UPDATED, obj.__class__.__name__, obj.id)
+        db.commit()
+        db.refresh(obj)
+
+    return _enrich_account_summaries(db, [obj])[0]
+
+
+@router.post("/accounts/{id}/callback-reminder", response_model=AccountRead)
+def send_account_callback_reminder(
+    id: UUID,
+    payload: LeadCallbackReminderRequest,
+    current_user: User = Depends(require_permission("accounts:read")),
+    db: Session = Depends(get_db),
+):
+    """Send a callback reminder to the Sales Executive who owns this Customer."""
+    if not _is_admin_or_manager(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Admin or Sales Manager can send callback reminders.",
+        )
+
+    obj = db.query(Account).filter(Account.id == id, Account.is_deleted == False).first()
+    if not obj:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    if not obj.owner_id:
+        raise HTTPException(
+            status_code=400,
+            detail="This customer is not currently assigned to any executive.",
+        )
+
+    now_utc = datetime.now(timezone.utc)
+    note_clean = (payload.note or "").strip() or "Please call this customer back."
+    display_label = f"{obj.name}" + (f" ({obj.phone})" if obj.phone else "")
+
+    obj.is_assignment_checked = False
+    obj.is_callback_reminder = True
+    obj.reminder_note = note_clean
+    obj.assigned_at = now_utc
+    obj.assignment_checked_at = None
+
+    assignee_name = obj.owner.full_name if obj.owner else str(obj.owner_id)
+    audit_log = AuditLog(
+        user_id=current_user.id,
+        entity_type="Account",
+        entity_id=obj.id,
+        action=AuditAction.UPDATED,
+        details=f"Sent callback reminder to {assignee_name} for {display_label}: {note_clean}",
+    )
+    db.add(audit_log)
+
+    send_notification(
+        db=db,
+        user_id=obj.owner_id,
+        title="Customer Callback Reminder",
+        message=f"Please call {display_label} back. Note: {note_clean}",
+        type=NotificationType.WARNING,
+    )
+
+    db.commit()
+    db.refresh(obj)
+    return _enrich_account_summaries(db, [obj])[0]
 
 
 @router.get("/accounts/{id}", response_model=AccountRead)
@@ -397,14 +704,34 @@ def update_account(
     if not obj:
         raise HTTPException(status_code=404, detail="Account not found")
     
+    previous_owner_id = obj.owner_id
     update_data = sanitize_account_data(payload.model_dump(exclude_unset=True))
     for key, value in update_data.items():
         setattr(obj, key, value)
-        
+
+    new_owner_id = update_data.get("owner_id")
+    if (
+        "owner_id" in update_data
+        and new_owner_id
+        and new_owner_id != previous_owner_id
+        and new_owner_id != current_user.id
+    ):
+        obj.is_assignment_checked = False
+        obj.is_callback_reminder = False
+        obj.assigned_at = datetime.now(timezone.utc)
+        obj.assignment_checked_at = None
+        send_notification(
+            db=db,
+            user_id=new_owner_id,
+            title="Customer Assigned",
+            message=f"You have been assigned a customer: {obj.name}",
+            type=NotificationType.INFO,
+        )
+
     log_audit(db, current_user, AuditAction.UPDATED, obj.__class__.__name__, obj.id)
     db.commit()
     db.refresh(obj)
-    return obj
+    return _enrich_account_summaries(db, [obj])[0]
 
 
 @router.delete("/accounts/{id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -773,6 +1100,139 @@ def _is_admin_or_manager(user: User) -> bool:
     return "admin" in role_lower or role_lower == "sales manager"
 
 
+def _normalize_phone_digits(raw: Optional[str]) -> str:
+    """Strip all non-digit characters from a phone/mobile number."""
+    return re.sub(r"\D", "", raw or "")
+
+
+def _phones_match(digits_a: str, digits_b: str) -> bool:
+    """Compare two normalized digit strings (exact or trailing 10-digit match)."""
+    if not digits_a or not digits_b:
+        return False
+    if digits_a == digits_b:
+        return True
+    if len(digits_a) >= 10 and len(digits_b) >= 10:
+        return digits_a[-10:] == digits_b[-10:]
+    return False
+
+
+def _find_matching_leads_by_phone(db: Session, phone_input: str) -> List[Lead]:
+    """Find active leads whose phone or mobile matches the given number."""
+    target_digits = _normalize_phone_digits(phone_input)
+    if len(target_digits) < 5:
+        return []
+
+    query = db.query(Lead).filter(
+        Lead.is_deleted == False,
+        or_(Lead.phone.isnot(None), Lead.mobile.isnot(None)),
+    )
+
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        tail = target_digits[-10:] if len(target_digits) >= 10 else target_digits
+        clean_phone = func.regexp_replace(func.coalesce(Lead.phone, ""), r"[^0-9]", "", "g")
+        clean_mobile = func.regexp_replace(func.coalesce(Lead.mobile, ""), r"[^0-9]", "", "g")
+        query = query.filter(
+            or_(
+                clean_phone.like(f"%{tail}"),
+                clean_mobile.like(f"%{tail}"),
+            )
+        )
+
+    candidates = query.order_by(Lead.created_at.desc()).all()
+    matches = [
+        lead
+        for lead in candidates
+        if _phones_match(target_digits, _normalize_phone_digits(lead.phone))
+        or _phones_match(target_digits, _normalize_phone_digits(lead.mobile))
+    ]
+    # Prefer leads that already have an assigned executive
+    matches.sort(key=lambda l: 0 if l.assigned_to_id else 1)
+    return matches
+
+
+def _find_matching_accounts_by_phone(db: Session, phone_input: str) -> List[Account]:
+    """Find active customers (accounts) whose phone matches the given number."""
+    target_digits = _normalize_phone_digits(phone_input)
+    if len(target_digits) < 5:
+        return []
+
+    query = db.query(Account).filter(
+        Account.is_deleted == False,
+        Account.phone.isnot(None),
+    )
+
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        tail = target_digits[-10:] if len(target_digits) >= 10 else target_digits
+        clean_phone = func.regexp_replace(func.coalesce(Account.phone, ""), r"[^0-9]", "", "g")
+        query = query.filter(clean_phone.like(f"%{tail}"))
+
+    candidates = query.order_by(Account.created_at.desc()).all()
+    matches = [
+        acc
+        for acc in candidates
+        if _phones_match(target_digits, _normalize_phone_digits(acc.phone))
+    ]
+    matches.sort(key=lambda a: 0 if a.owner_id else 1)
+    return matches
+
+
+def _serialize_duplicate_match(lead: Lead) -> DuplicateLeadMatch:
+    assignee = lead.assigned_to
+    return DuplicateLeadMatch(
+        id=lead.id,
+        entity_type="lead",
+        full_name=lead.full_name,
+        company=lead.company,
+        phone=lead.phone,
+        mobile=lead.mobile,
+        status=lead.status.value if hasattr(lead.status, "value") else (str(lead.status) if lead.status else None),
+        assigned_to_id=lead.assigned_to_id,
+        assigned_to_name=assignee.full_name if assignee else None,
+        assigned_to_email=assignee.email if assignee else None,
+        created_at=lead.created_at,
+    )
+
+
+def _serialize_duplicate_account_match(acc: Account) -> DuplicateLeadMatch:
+    owner = acc.owner
+    return DuplicateLeadMatch(
+        id=acc.id,
+        entity_type="account",
+        full_name=acc.contact_name or acc.name,
+        company=acc.name,
+        phone=acc.phone,
+        mobile=acc.phone,
+        status=acc.type.value if hasattr(acc.type, "value") else (str(acc.type) if acc.type else "PROSPECT"),
+        assigned_to_id=acc.owner_id,
+        assigned_to_name=owner.full_name if owner else None,
+        assigned_to_email=owner.email if owner else None,
+        created_at=acc.created_at,
+    )
+
+
+def _find_all_duplicate_phone_matches(db: Session, phone_input: str) -> List[DuplicateLeadMatch]:
+    """Find matching phone numbers across both Leads and Customers (Accounts)."""
+    acc_matches = [_serialize_duplicate_account_match(a) for a in _find_matching_accounts_by_phone(db, phone_input)]
+    lead_matches = [_serialize_duplicate_match(l) for l in _find_matching_leads_by_phone(db, phone_input)]
+    combined = acc_matches + lead_matches
+    combined.sort(key=lambda m: 0 if m.assigned_to_id else 1)
+    return combined
+
+
+@router.get("/leads/check-duplicate-phone", response_model=DuplicatePhoneCheckResponse)
+def check_duplicate_lead_phone(
+    mobile: str = Query(..., min_length=5, description="Mobile/phone number to check"),
+    current_user: User = Depends(require_permission("leads:read")),
+    db: Session = Depends(get_db),
+):
+    """Check whether a mobile/phone number already exists on any active lead or customer."""
+    matches = _find_all_duplicate_phone_matches(db, mobile)
+    return DuplicatePhoneCheckResponse(
+        exists=len(matches) > 0,
+        matches=matches,
+    )
+
+
 @router.post("/leads/quick-assign", response_model=LeadRead, status_code=status.HTTP_201_CREATED)
 def quick_assign_mobile_lead(
     payload: LeadQuickAssignRequest,
@@ -790,6 +1250,19 @@ def quick_assign_mobile_lead(
     mobile_clean = payload.mobile.strip()
     if not mobile_clean:
         raise HTTPException(status_code=400, detail="Mobile number is required")
+
+    if not payload.force_create:
+        existing_matches = _find_all_duplicate_phone_matches(db, mobile_clean)
+        if existing_matches:
+            first_match = existing_matches[0]
+            owner_label = first_match.assigned_to_name or "Unassigned"
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "message": f"Number {mobile_clean} already exists with {owner_label}.",
+                    "matches": [m.model_dump(mode="json") for m in existing_matches],
+                },
+            )
 
     assignee = db.query(User).filter(
         User.id == payload.assigned_to_id,
@@ -814,6 +1287,7 @@ def quick_assign_mobile_lead(
         assigned_to_id=assignee.id,
         created_by_id=current_user.id,
         is_assignment_checked=False,
+        is_callback_reminder=False,
         assigned_at=now_utc,
     )
 
@@ -832,6 +1306,63 @@ def quick_assign_mobile_lead(
 
     db.commit()
     background_tasks.add_task(execute_workflows, "Lead", "created", obj.id, current_user.id)
+    db.refresh(obj)
+    return obj
+
+
+@router.post("/leads/{id}/callback-reminder", response_model=LeadRead)
+def send_lead_callback_reminder(
+    id: UUID,
+    payload: LeadCallbackReminderRequest,
+    current_user: User = Depends(require_permission("leads:create")),
+    db: Session = Depends(get_db),
+):
+    """Send a callback reminder to the Sales Executive who already owns this lead/number."""
+    if not _is_admin_or_manager(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Admin or Sales Manager can send callback reminders.",
+        )
+
+    obj = db.query(Lead).filter(Lead.id == id, Lead.is_deleted == False).first()
+    if not obj:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    if not obj.assigned_to_id:
+        raise HTTPException(
+            status_code=400,
+            detail="This lead is not currently assigned to any Sales Executive.",
+        )
+
+    now_utc = datetime.now(timezone.utc)
+    note_clean = (payload.note or "").strip() or "Please call this number back."
+    display_number = obj.mobile or obj.phone or obj.full_name
+
+    obj.is_assignment_checked = False
+    obj.is_callback_reminder = True
+    obj.reminder_note = note_clean
+    obj.assigned_at = now_utc
+    obj.assignment_checked_at = None
+
+    assignee_name = obj.assigned_to.full_name if obj.assigned_to else str(obj.assigned_to_id)
+    audit_log = AuditLog(
+        user_id=current_user.id,
+        entity_type="Lead",
+        entity_id=obj.id,
+        action=AuditAction.UPDATED,
+        details=f"Sent callback reminder to {assignee_name} for {display_number}: {note_clean}",
+    )
+    db.add(audit_log)
+
+    send_notification(
+        db=db,
+        user_id=obj.assigned_to_id,
+        title="Callback Reminder",
+        message=f"Please call {display_number} back. Note: {note_clean}",
+        type=NotificationType.WARNING,
+    )
+
+    db.commit()
     db.refresh(obj)
     return obj
 
@@ -872,8 +1403,9 @@ def check_lead_assignment(
             detail="Only the assigned executive or an admin can check this assignment.",
         )
 
-    if not obj.is_assignment_checked:
+    if not obj.is_assignment_checked or obj.is_callback_reminder:
         obj.is_assignment_checked = True
+        obj.is_callback_reminder = False
         obj.assignment_checked_at = datetime.now(timezone.utc)
         log_audit(db, current_user, AuditAction.UPDATED, obj.__class__.__name__, obj.id)
         db.commit()
@@ -2243,16 +2775,26 @@ def add_lead_activity(
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
         
-    act_type = payload.type.lower().replace("-", "_").replace(" ", "_")
-    if act_type == "phone_call":
-        act_type = "call"
-        
+    act_type = payload.type.strip().upper().replace("-", "_").replace(" ", "_")
+    if act_type == "PHONE_CALL":
+        act_type = "CALL"
+    if act_type not in {e.value for e in ActivityType}:
+        act_type = ActivityType.OTHER.value
+
+    act_outcome = None
+    if payload.outcome:
+        norm_outcome = payload.outcome.strip().upper().replace("-", "_").replace(" ", "_")
+        if norm_outcome in {e.value for e in ActivityOutcome}:
+            act_outcome = norm_outcome
+        else:
+            act_outcome = ActivityOutcome.OTHER.value
+
     activity = LeadActivity(
         lead_id=id,
         user_id=current_user.id,
         type=act_type,
         subject=payload.subject,
-        outcome=payload.outcome,
+        outcome=act_outcome,
         description=payload.description,
         activity_date=payload.date,
         duration_minutes=payload.duration_minutes
@@ -2272,7 +2814,7 @@ def add_lead_activity(
     
     db.commit()
     db.refresh(activity)
-    if activity.type == 'email' and lead.email:
+    if act_type == 'EMAIL' and lead.email:
         background_tasks.add_task(
             send_email,
             lead.email,
@@ -2383,11 +2925,16 @@ def create_activity(
     valid_modules = ["accounts", "contacts", "leads", "opportunities", "products", "quotations"]
     if module_name not in valid_modules:
         raise HTTPException(status_code=400, detail="Invalid module name")
-        
+
+    raw_type = (payload.activity_type or "OTHER").strip().upper().replace("-", "_").replace(" ", "_")
+    if raw_type == "PHONE_CALL":
+        raw_type = "CALL"
+    act_type = raw_type if raw_type in {e.value for e in ActivityType} else ActivityType.OTHER.value
+
     activity = TimelineActivity(
         entity_type=module_name,
         entity_id=id,
-        activity_type=payload.activity_type,
+        activity_type=act_type,
         content=payload.content,
         activity_date=payload.activity_date or func.now(),
         user_id=current_user.id
@@ -2434,6 +2981,588 @@ def list_activities(
         "pages": math.ceil(total / size) if size > 0 else 0
     }
 
+
+
+@router.get("/leads/{id}/track-record")
+def get_lead_track_record(
+    id: UUID,
+    current_user: User = Depends(require_permission("leads:read")),
+    db: Session = Depends(get_db),
+):
+    """Return full chronological track record, deal stage progress, and next follow-up for a Lead."""
+    query = db.query(Lead).filter(Lead.id == id, Lead.is_deleted == False)
+    if current_user.role and current_user.role.name == "Sales Executive":
+        query = query.filter(or_(Lead.assigned_to_id == current_user.id, Lead.created_by_id == current_user.id))
+    lead = query.first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    return _build_track_record_payload(db, "lead", lead)
+
+
+@router.get("/accounts/{id}/track-record")
+def get_account_track_record(
+    id: UUID,
+    current_user: User = Depends(require_permission("accounts:read")),
+    db: Session = Depends(get_db),
+):
+    """Return full chronological track record, deal stage progress, and next follow-up for a Customer."""
+    query = db.query(Account).filter(Account.id == id, Account.is_deleted == False)
+    if current_user.role and current_user.role.name == "Sales Executive":
+        query = query.filter(Account.owner_id == current_user.id)
+    account = query.first()
+    if not account:
+        raise HTTPException(status_code=404, detail="Account not found")
+    return _build_track_record_payload(db, "account", account)
+
+
+@router.post("/leads/{id}/log-interaction")
+def log_lead_interaction(
+    id: UUID,
+    payload: TrackInteractionCreate,
+    current_user: User = Depends(require_permission("leads:read")),
+    db: Session = Depends(get_db),
+):
+    """Log what was talked about, outcome, and next follow-up action/date for a Lead."""
+    query = db.query(Lead).filter(Lead.id == id, Lead.is_deleted == False)
+    if current_user.role and current_user.role.name == "Sales Executive":
+        query = query.filter(or_(Lead.assigned_to_id == current_user.id, Lead.created_by_id == current_user.id))
+    lead = query.first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    _save_interaction(db, current_user, payload, lead=lead)
+    return _build_track_record_payload(db, "lead", lead)
+
+
+@router.post("/accounts/{id}/log-interaction")
+def log_account_interaction(
+    id: UUID,
+    payload: TrackInteractionCreate,
+    current_user: User = Depends(require_permission("accounts:read")),
+    db: Session = Depends(get_db),
+):
+    """Log what was talked about, outcome, and next follow-up action/date for a Customer."""
+    query = db.query(Account).filter(Account.id == id, Account.is_deleted == False)
+    if current_user.role and current_user.role.name == "Sales Executive":
+        query = query.filter(Account.owner_id == current_user.id)
+    account = query.first()
+    if not account:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    _save_interaction(db, current_user, payload, account=account)
+    return _build_track_record_payload(db, "account", account)
+
+
+def _normalize_act_type(raw: Optional[str]) -> str:
+    cleaned = (raw or "CALL").strip().upper().replace("-", "_").replace(" ", "_")
+    if cleaned == "PHONE_CALL":
+        cleaned = "CALL"
+    return cleaned if cleaned in {e.value for e in ActivityType} else ActivityType.OTHER.value
+
+
+def _normalize_act_outcome(raw: Optional[str]) -> Optional[str]:
+    if not raw:
+        return None
+    cleaned = raw.strip().upper().replace("-", "_").replace(" ", "_")
+    return cleaned if cleaned in {e.value for e in ActivityOutcome} else ActivityOutcome.OTHER.value
+
+
+def _save_interaction(
+    db: Session,
+    current_user: User,
+    payload: TrackInteractionCreate,
+    lead: Optional[Lead] = None,
+    account: Optional[Account] = None,
+):
+    now_utc = datetime.now(timezone.utc)
+    when_dt = payload.interaction_at or now_utc
+    act_type = _normalize_act_type(payload.interaction_type)
+    act_outcome = _normalize_act_outcome(payload.outcome)
+    notes_clean = payload.notes.strip()
+    subject_clean = (payload.subject or "").strip() or (
+        f"{act_type.replace('_', ' ').title()} Discussion"
+    )
+
+    if lead is not None:
+        lead_act = LeadActivity(
+            lead_id=lead.id,
+            user_id=current_user.id,
+            type=act_type,
+            outcome=act_outcome,
+            subject=subject_clean,
+            description=notes_clean,
+            activity_date=when_dt,
+            duration_minutes=str(round(payload.duration_seconds / 60, 1)) if payload.duration_seconds else None,
+        )
+        db.add(lead_act)
+
+        tl = TimelineActivity(
+            entity_type="leads",
+            entity_id=lead.id,
+            activity_type=act_type,
+            content=f"{subject_clean}: {notes_clean}",
+            activity_date=when_dt,
+            user_id=current_user.id,
+        )
+        db.add(tl)
+
+        if act_type == "CALL":
+            phone_num = lead.phone or lead.mobile or "Unknown"
+            call_obj = Call(
+                phone_number=phone_num,
+                call_type=CallType.OUTBOUND,
+                duration=payload.duration_seconds,
+                outcome=payload.outcome or "Connected",
+                notes=notes_clean,
+                follow_up_date=payload.next_followup_date,
+                created_by_id=current_user.id,
+                lead_id=lead.id,
+            )
+            db.add(call_obj)
+
+        if payload.next_followup_date:
+            lead.next_followup_date = payload.next_followup_date
+        if payload.lead_status:
+            status_up = payload.lead_status.strip().upper()
+            if status_up in {s.value for s in LeadStatus}:
+                lead.status = LeadStatus(status_up)
+        elif lead.status in (LeadStatus.NEW, LeadStatus.ASSIGNED):
+            lead.status = LeadStatus.IN_PROCESS
+
+        if not lead.is_assignment_checked and lead.assigned_to_id == current_user.id:
+            lead.is_assignment_checked = True
+            lead.is_callback_reminder = False
+            lead.assignment_checked_at = now_utc
+
+        if payload.next_action or payload.next_followup_date:
+            next_title = (payload.next_action or "").strip() or f"Follow up: {lead.full_name}"
+            task = Task(
+                title=next_title,
+                description=f"Last discussion: {notes_clean}",
+                due_date=payload.next_followup_date,
+                priority=TaskPriority.HIGH,
+                status=TaskStatus.PENDING,
+                task_type=TaskType.FOLLOW_UP,
+                assigned_to_id=lead.assigned_to_id or current_user.id,
+                created_by_id=current_user.id,
+                lead_id=lead.id,
+            )
+            db.add(task)
+
+        log_audit(db, current_user, AuditAction.UPDATED, "Lead", lead.id)
+
+    elif account is not None:
+        tl = TimelineActivity(
+            entity_type="accounts",
+            entity_id=account.id,
+            activity_type=act_type,
+            content=f"{subject_clean}" + (f" [{act_outcome}]" if act_outcome else "") + f": {notes_clean}",
+            activity_date=when_dt,
+            user_id=current_user.id,
+        )
+        db.add(tl)
+
+        if act_type == "CALL":
+            primary_contact = (
+                db.query(Contact)
+                .filter(Contact.account_id == account.id, Contact.is_deleted == False)
+                .order_by(Contact.created_at.asc())
+                .first()
+            )
+            top_opp = (
+                db.query(Opportunity)
+                .filter(Opportunity.account_id == account.id, Opportunity.is_deleted == False)
+                .order_by(Opportunity.updated_at.desc())
+                .first()
+            )
+            call_obj = Call(
+                phone_number=account.phone or "Unknown",
+                call_type=CallType.OUTBOUND,
+                duration=payload.duration_seconds,
+                outcome=payload.outcome or "Connected",
+                notes=notes_clean,
+                follow_up_date=payload.next_followup_date,
+                created_by_id=current_user.id,
+                account_id=account.id,
+                contact_id=primary_contact.id if primary_contact else None,
+                opportunity_id=top_opp.id if top_opp else None,
+            )
+            db.add(call_obj)
+
+        if not account.is_assignment_checked and account.owner_id == current_user.id:
+            account.is_assignment_checked = True
+            account.is_callback_reminder = False
+            account.assignment_checked_at = now_utc
+
+        if payload.next_action or payload.next_followup_date:
+            next_title = (payload.next_action or "").strip() or f"Follow up: {account.name}"
+            task = Task(
+                title=next_title,
+                description=f"Last discussion: {notes_clean}",
+                due_date=payload.next_followup_date,
+                priority=TaskPriority.HIGH,
+                status=TaskStatus.PENDING,
+                task_type=TaskType.FOLLOW_UP,
+                assigned_to_id=account.owner_id or current_user.id,
+                created_by_id=current_user.id,
+                account_id=account.id,
+            )
+            db.add(task)
+
+        log_audit(db, current_user, AuditAction.UPDATED, "Account", account.id)
+
+    db.commit()
+
+
+def _enum_val(val, default=""):
+    if val is None:
+        return default
+    return val.value if hasattr(val, "value") else str(val)
+
+
+def _ts_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
+def _build_track_record_payload(db: Session, kind: str, entity_obj):
+    now_utc = datetime.now(timezone.utc)
+    lead_ids: List[UUID] = []
+    contact_ids: List[UUID] = []
+    opp_ids: List[UUID] = []
+    account_id: Optional[UUID] = None
+    linked_leads: List[Lead] = []
+
+    if kind == "lead":
+        lead: Lead = entity_obj
+        linked_leads = [lead]
+        lead_ids = [lead.id]
+        if lead.converted_account_id or lead.account_id:
+            account_id = lead.converted_account_id or lead.account_id
+        if lead.converted_contact_id or lead.contact_id:
+            contact_ids = [lead.converted_contact_id or lead.contact_id]
+        opps_q = db.query(Opportunity).filter(
+            Opportunity.is_deleted == False,
+            or_(
+                Opportunity.lead_id == lead.id,
+                Opportunity.id == lead.converted_opportunity_id if lead.converted_opportunity_id else False,
+            ),
+        )
+        deals = opps_q.order_by(Opportunity.updated_at.desc()).all()
+        opp_ids = [d.id for d in deals]
+    else:
+        acc: Account = entity_obj
+        account_id = acc.id
+        linked_leads = (
+            db.query(Lead)
+            .filter(
+                Lead.is_deleted == False,
+                or_(Lead.converted_account_id == acc.id, Lead.account_id == acc.id),
+            )
+            .all()
+        )
+        lead_ids = [l.id for l in linked_leads]
+        contacts = db.query(Contact).filter(Contact.account_id == acc.id, Contact.is_deleted == False).all()
+        contact_ids = [c.id for c in contacts]
+        deals = (
+            db.query(Opportunity)
+            .filter(Opportunity.account_id == acc.id, Opportunity.is_deleted == False)
+            .order_by(Opportunity.updated_at.desc())
+            .all()
+        )
+        opp_ids = [d.id for d in deals]
+
+    # Calls
+    call_filters = []
+    if account_id:
+        call_filters.append(Call.account_id == account_id)
+    if lead_ids:
+        call_filters.append(Call.lead_id.in_(lead_ids))
+    if contact_ids:
+        call_filters.append(Call.contact_id.in_(contact_ids))
+    if opp_ids:
+        call_filters.append(Call.opportunity_id.in_(opp_ids))
+    calls = (
+        db.query(Call).filter(Call.is_deleted == False, or_(*call_filters)).order_by(Call.created_at.desc()).all()
+        if call_filters
+        else []
+    )
+
+    # Lead Activities & Notes
+    lead_activities = (
+        db.query(LeadActivity).filter(LeadActivity.lead_id.in_(lead_ids)).order_by(LeadActivity.created_at.desc()).all()
+        if lead_ids
+        else []
+    )
+    lead_notes = (
+        db.query(LeadNote).filter(LeadNote.lead_id.in_(lead_ids)).order_by(LeadNote.created_at.desc()).all()
+        if lead_ids
+        else []
+    )
+
+    # Timeline Activities across account, contacts, opportunities, leads
+    tl_filters = []
+    if account_id:
+        tl_filters.append((TimelineActivity.entity_type == "accounts") & (TimelineActivity.entity_id == account_id))
+    if contact_ids:
+        tl_filters.append((TimelineActivity.entity_type == "contacts") & (TimelineActivity.entity_id.in_(contact_ids)))
+    if opp_ids:
+        tl_filters.append((TimelineActivity.entity_type == "opportunities") & (TimelineActivity.entity_id.in_(opp_ids)))
+    if lead_ids:
+        tl_filters.append((TimelineActivity.entity_type == "leads") & (TimelineActivity.entity_id.in_(lead_ids)))
+    timeline_acts = (
+        db.query(TimelineActivity).filter(or_(*tl_filters)).order_by(TimelineActivity.created_at.desc()).all()
+        if tl_filters
+        else []
+    )
+
+    # Tasks (next steps / follow-ups)
+    task_filters = []
+    if account_id:
+        task_filters.append(Task.account_id == account_id)
+    if lead_ids:
+        task_filters.append(Task.lead_id.in_(lead_ids))
+    if opp_ids:
+        task_filters.append(Task.opportunity_id.in_(opp_ids))
+    tasks = (
+        db.query(Task).filter(Task.is_deleted == False, or_(*task_filters)).order_by(Task.created_at.desc()).all()
+        if task_filters
+        else []
+    )
+
+    # Quotations
+    quote_filters = []
+    if account_id:
+        quote_filters.append(Quotation.account_id == account_id)
+    if opp_ids:
+        quote_filters.append(Quotation.opportunity_id.in_(opp_ids))
+    quotations = (
+        db.query(Quotation).filter(Quotation.is_deleted == False, or_(*quote_filters)).order_by(Quotation.created_at.desc()).all()
+        if quote_filters
+        else []
+    )
+
+    # Unified chronological timeline
+    timeline: List[dict] = []
+    for c in calls:
+        when_ts = c.created_at
+        timeline.append(
+            {
+                "id": f"call-{c.id}",
+                "category": "call",
+                "title": f"{_enum_val(c.call_type, 'outbound').title()} Call • {c.phone_number}",
+                "notes": c.notes or c.transcript or "Call logged",
+                "outcome": c.outcome,
+                "by_user": c.created_by.full_name if c.created_by else "Executive",
+                "duration_seconds": c.duration,
+                "timestamp": when_ts.isoformat() if when_ts else None,
+            }
+        )
+
+    for la in lead_activities:
+        when_ts = la.activity_date or la.created_at
+        timeline.append(
+            {
+                "id": f"la-{la.id}",
+                "category": _enum_val(la.type, "OTHER").lower(),
+                "title": la.subject,
+                "notes": la.description or la.subject,
+                "outcome": _enum_val(la.outcome) if la.outcome else None,
+                "by_user": la.user.full_name if la.user else "Executive",
+                "duration_seconds": None,
+                "timestamp": when_ts.isoformat() if when_ts else None,
+            }
+        )
+
+    for ta in timeline_acts:
+        when_ts = ta.activity_date or ta.created_at
+        timeline.append(
+            {
+                "id": f"ta-{ta.id}",
+                "category": _enum_val(ta.activity_type, "OTHER").lower(),
+                "title": f"{ta.entity_type.title()} {_enum_val(ta.activity_type, 'OTHER').replace('_', ' ').title()}",
+                "notes": ta.content,
+                "outcome": None,
+                "by_user": ta.user.full_name if ta.user else "Executive",
+                "duration_seconds": None,
+                "timestamp": when_ts.isoformat() if when_ts else None,
+            }
+        )
+
+    for ln in lead_notes:
+        timeline.append(
+            {
+                "id": f"ln-{ln.id}",
+                "category": "note",
+                "title": "Lead Note",
+                "notes": ln.content,
+                "outcome": None,
+                "by_user": ln.user.full_name if ln.user else "Executive",
+                "duration_seconds": None,
+                "timestamp": ln.created_at.isoformat() if ln.created_at else None,
+            }
+        )
+
+    for q in quotations:
+        timeline.append(
+            {
+                "id": f"qt-{q.id}",
+                "category": "quotation",
+                "title": f"Quotation {q.quote_number} ({_enum_val(q.status, 'DRAFT')})",
+                "notes": f"{q.subject} • Total: ₹{float(q.grand_total or 0):,.0f}",
+                "outcome": _enum_val(q.status, "DRAFT"),
+                "by_user": q.created_by.full_name if q.created_by else "Executive",
+                "duration_seconds": None,
+                "timestamp": q.created_at.isoformat() if q.created_at else None,
+            }
+        )
+
+    for t in tasks:
+        due_str = t.due_date.strftime("%d/%m/%Y %I:%M %p") if t.due_date else "No due date"
+        timeline.append(
+            {
+                "id": f"task-{t.id}",
+                "category": "task",
+                "title": f"Next Action: {t.title}",
+                "notes": f"Status: {_enum_val(t.status, 'PENDING')} • Due: {due_str}"
+                + (f" — {t.description}" if t.description else ""),
+                "outcome": _enum_val(t.status, "PENDING"),
+                "by_user": t.assigned_to.full_name if t.assigned_to else "Executive",
+                "duration_seconds": None,
+                "timestamp": t.created_at.isoformat() if t.created_at else None,
+            }
+        )
+
+    timeline.sort(key=lambda item: item["timestamp"] or "", reverse=True)
+
+    discussion_items = [t for t in timeline if t["category"] not in ("task", "quotation")]
+    last_discussion = discussion_items[0] if discussion_items else None
+
+    pending_tasks = [
+        t for t in tasks if t.status in (TaskStatus.PENDING, TaskStatus.IN_PROGRESS)
+    ]
+    pending_tasks.sort(key=lambda t: _ts_utc(t.due_date) or datetime.max.replace(tzinfo=timezone.utc))
+
+    next_step = None
+    if pending_tasks:
+        nt = pending_tasks[0]
+        due_utc = _ts_utc(nt.due_date)
+        next_step = {
+            "action": nt.title,
+            "notes": nt.description,
+            "due_date": nt.due_date.isoformat() if nt.due_date else None,
+            "priority": _enum_val(nt.priority, "MEDIUM").lower(),
+            "status": _enum_val(nt.status, "PENDING").lower(),
+            "assigned_to_name": nt.assigned_to.full_name if nt.assigned_to else None,
+            "is_overdue": bool(due_utc and due_utc < now_utc),
+            "source": "task",
+        }
+    elif kind == "lead" and entity_obj.next_followup_date:
+        due_utc = _ts_utc(entity_obj.next_followup_date)
+        next_step = {
+            "action": entity_obj.remarks or "Scheduled Follow-up",
+            "notes": entity_obj.requirements,
+            "due_date": entity_obj.next_followup_date.isoformat(),
+            "priority": "high",
+            "status": "scheduled",
+            "assigned_to_name": entity_obj.assigned_to.full_name if entity_obj.assigned_to else None,
+            "is_overdue": bool(due_utc and due_utc < now_utc and entity_obj.status not in (LeadStatus.CONVERTED, LeadStatus.DEAD)),
+            "source": "lead_followup",
+        }
+
+    stage_order = [
+        "prospecting",
+        "qualification",
+        "needs_analysis",
+        "value_proposition",
+        "proposal",
+        "negotiation",
+        "closed_won",
+    ]
+    serialized_deals = [
+        {
+            "id": str(d.id),
+            "name": d.name,
+            "stage": _enum_val(d.stage, "PROSPECTING").lower(),
+            "amount": float(d.amount or 0),
+            "probability": float(d.probability) if d.probability is not None else None,
+            "close_date": d.close_date.isoformat() if d.close_date else None,
+            "is_won": d.is_won,
+            "loss_reason": d.loss_reason,
+            "owner_name": d.assigned_to.full_name if d.assigned_to else None,
+            "updated_at": d.updated_at.isoformat() if d.updated_at else None,
+        }
+        for d in deals
+    ]
+
+    if kind == "lead":
+        entity_summary = {
+            "kind": "lead",
+            "id": str(entity_obj.id),
+            "name": entity_obj.full_name,
+            "company": entity_obj.company,
+            "phone": entity_obj.phone or entity_obj.mobile,
+            "email": entity_obj.email,
+            "status": _enum_val(entity_obj.status, "NEW").lower(),
+            "owner_name": entity_obj.assigned_to.full_name if entity_obj.assigned_to else "Unassigned",
+            "next_followup_date": entity_obj.next_followup_date.isoformat() if entity_obj.next_followup_date else None,
+            "remarks": entity_obj.remarks,
+            "requirements": entity_obj.requirements,
+            "created_at": entity_obj.created_at.isoformat() if entity_obj.created_at else None,
+        }
+    else:
+        entity_summary = {
+            "kind": "account",
+            "id": str(entity_obj.id),
+            "name": entity_obj.name,
+            "company": entity_obj.name,
+            "phone": entity_obj.phone,
+            "email": entity_obj.email,
+            "status": _enum_val(entity_obj.type, "PROSPECT").lower(),
+            "owner_name": entity_obj.owner.full_name if entity_obj.owner else "Unassigned",
+            "next_followup_date": next_step["due_date"] if next_step else None,
+            "remarks": entity_obj.description,
+            "requirements": entity_obj.product_of_interest,
+            "created_at": entity_obj.created_at.isoformat() if entity_obj.created_at else None,
+        }
+
+    return {
+        "entity": entity_summary,
+        "last_discussion": last_discussion,
+        "next_step": next_step,
+        "deal_progress": {
+            "stage_order": stage_order,
+            "total_deals": len(serialized_deals),
+            "active_deal": serialized_deals[0] if serialized_deals else None,
+            "deals": serialized_deals,
+        },
+        "quotations": [
+            {
+                "id": str(q.id),
+                "quote_number": q.quote_number,
+                "subject": q.subject,
+                "status": _enum_val(q.status, "DRAFT").lower(),
+                "grand_total": float(q.grand_total or 0),
+                "valid_until": q.valid_until.isoformat() if q.valid_until else None,
+                "created_at": q.created_at.isoformat() if q.created_at else None,
+            }
+            for q in quotations
+        ],
+        "tasks": [
+            {
+                "id": str(t.id),
+                "title": t.title,
+                "description": t.description,
+                "status": _enum_val(t.status, "PENDING").lower(),
+                "priority": _enum_val(t.priority, "MEDIUM").lower(),
+                "due_date": t.due_date.isoformat() if t.due_date else None,
+                "assigned_to_name": t.assigned_to.full_name if t.assigned_to else None,
+            }
+            for t in tasks
+        ],
+        "timeline": timeline,
+    }
 
 
 @router.post("/leads/{id}/convert", response_model=LeadConversionResponse)
