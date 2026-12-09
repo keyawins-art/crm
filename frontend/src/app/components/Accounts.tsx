@@ -42,6 +42,9 @@ export function Accounts() {
 
   const [accounts, setAccounts] = useState<any[]>([]);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
   const [statusFilter, setStatusFilter] = useState<string>(() =>
@@ -115,20 +118,36 @@ export function Accounts() {
     }
   }, [isAdminOrManager]);
 
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [search]);
+
   const loadAccounts = useCallback(async () => {
     try {
       setLoading(true);
-      const extraParams =
-        statusFilter === "new_assigned" ? { is_assignment_checked: false } : undefined;
-      const res = await accountsAPI.list(1, 50, extraParams);
+      const extraParams: Record<string, string | boolean> = {};
+      if (statusFilter === "new_assigned") {
+        extraParams.is_assignment_checked = false;
+      } else if (statusFilter === "prospect" || statusFilter === "customer") {
+        extraParams.type = statusFilter;
+      }
+      if (debouncedSearch) {
+        extraParams.search = debouncedSearch;
+      }
+      const res = await accountsAPI.list(page, 50, extraParams);
       setAccounts(res.data.items || []);
       setTotal(res.data.total || 0);
+      setTotalPages(res.data.pages || 1);
     } catch (err) {
       console.error("Failed to load accounts:", err);
     } finally {
       setLoading(false);
     }
-  }, [statusFilter]);
+  }, [statusFilter, page, debouncedSearch]);
 
   useEffect(() => {
     if (searchParams.get("tab") === "new_assigned") {
@@ -300,6 +319,7 @@ export function Accounts() {
 
   const handleFilterChange = (nextFilter: string) => {
     setStatusFilter(nextFilter);
+    setPage(1);
     if (nextFilter === "new_assigned") {
       setSearchParams({ tab: "new_assigned" });
     } else if (searchParams.get("tab")) {
@@ -684,6 +704,30 @@ export function Accounts() {
             <div className="flex flex-col items-center justify-center py-24 text-center">
               <Building2 size={32} className="text-muted-foreground/30 mb-3" />
               <p className="text-sm font-medium text-muted-foreground">No customers found</p>
+            </div>
+          )}
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between px-6 py-3 border-t border-border bg-card/80 sticky bottom-0">
+              <span className="text-[11px] font-mono text-muted-foreground">
+                Page {page} of {totalPages} • {total} total customers
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={page <= 1}
+                  className="px-3 py-1 text-xs font-medium border border-border rounded hover:bg-secondary disabled:opacity-40 cursor-pointer"
+                >
+                  Previous
+                </button>
+                <button
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={page >= totalPages}
+                  className="px-3 py-1 text-xs font-medium border border-border rounded hover:bg-secondary disabled:opacity-40 cursor-pointer"
+                >
+                  Next
+                </button>
+              </div>
             </div>
           )}
         </div>

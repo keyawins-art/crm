@@ -436,15 +436,36 @@ def list_accounts(
 
     if search:
         search_filters = []
-        for field in ['name', 'first_name', 'last_name', 'email', 'phone', 'company', 'subject', 'contact_name']:
+        for field in [
+            'name',
+            'first_name',
+            'last_name',
+            'email',
+            'phone',
+            'company',
+            'subject',
+            'contact_name',
+            'gst_number',
+            'product_of_interest',
+            'billing_city',
+            'source',
+            'description',
+        ]:
             if hasattr(Account, field):
                 search_filters.append(getattr(Account, field).ilike(f"%{search}%"))
         if search_filters:
             from sqlalchemy import or_
             query = query.filter(or_(*search_filters))
 
+    if type:
+        from app.models.account import AccountType
+        try:
+            query = query.filter(Account.type == AccountType(type.strip().lower()))
+        except Exception:
+            pass
+
     # Dynamic Field Filtering
-    known_params = {"page", "size", "sort", "order", "include_deleted", "search", "is_assignment_checked"}
+    known_params = {"page", "size", "sort", "order", "include_deleted", "search", "type", "is_assignment_checked"}
     for key, value in request.query_params.items():
         if key not in known_params and hasattr(Account, key):
             query = query.filter(getattr(Account, key) == value)
