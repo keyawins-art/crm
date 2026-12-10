@@ -1295,6 +1295,7 @@ def quick_assign_mobile_lead(
     now_utc = datetime.now(timezone.utc)
     first_name = (payload.first_name or "").strip() or "Mobile Lead"
     last_name = (payload.last_name or "").strip() or mobile_clean
+    source_val = (payload.source or "").strip().upper() or "DIRECT_CALL"
 
     obj = Lead(
         first_name=first_name,
@@ -1304,7 +1305,7 @@ def quick_assign_mobile_lead(
         company=(payload.company or "").strip() or None,
         remarks=(payload.remarks or "").strip() or None,
         status=LeadStatus.ASSIGNED,
-        source="DIRECT_CALL",
+        source=source_val,
         assigned_to_id=assignee.id,
         created_by_id=current_user.id,
         is_assignment_checked=False,

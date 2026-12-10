@@ -145,6 +145,7 @@ export const leadsAPI = {
     first_name?: string;
     last_name?: string;
     company?: string;
+    source?: string;
     remarks?: string;
     force_create?: boolean;
   }) => api.post("/crm/leads/quick-assign", data),

@@ -177,6 +177,7 @@ class LeadQuickAssignRequest(CRMBase):
     first_name: Optional[str] = None
     last_name: Optional[str] = None
     company: Optional[str] = None
+    source: Optional[str] = None
     remarks: Optional[str] = None
     force_create: bool = False
 
