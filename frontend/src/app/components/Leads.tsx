@@ -11,6 +11,18 @@ import { TrackRecordModal } from "./TrackRecordModal";
 
 type LeadStatus = "new" | "assigned" | "in_process" | "converted" | "recycled" | "dead";
 
+const LEAD_SOURCE_OPTIONS = [
+  { value: "direct_call", label: "Direct Call" },
+  { value: "whatsapp", label: "WhatsApp" },
+  { value: "website", label: "Website" },
+  { value: "referral", label: "Referral" },
+  { value: "instagram", label: "Instagram" },
+  { value: "facebook", label: "Facebook" },
+  { value: "call_inquiry", label: "Call Inquiry" },
+  { value: "indiamart", label: "India Mart" },
+  { value: "other", label: "Other" },
+];
+
 const statusConfig: Record<string, { color: string; bg: string; label: string }> = {
   new:        { color: "#4f7eff", bg: "#4f7eff18", label: "New" },
   assigned:   { color: "#a78bfa", bg: "#a78bfa18", label: "Assigned" },
@@ -58,6 +70,7 @@ export function Leads() {
     assigned_to_id: "",
     first_name: "",
     company: "",
+    source: "direct_call",
     remarks: "",
   });
 
@@ -217,6 +230,7 @@ export function Leads() {
         assigned_to_id: quickAssignForm.assigned_to_id,
         first_name: quickAssignForm.first_name.trim() || undefined,
         company: quickAssignForm.company.trim() || undefined,
+        source: quickAssignForm.source ? quickAssignForm.source.toUpperCase() : "DIRECT_CALL",
         remarks: quickAssignForm.remarks.trim() || undefined,
         force_create: forceCreate,
       });
@@ -227,6 +241,7 @@ export function Leads() {
         assigned_to_id: "",
         first_name: "",
         company: "",
+        source: "direct_call",
         remarks: "",
       });
       loadLeads();
@@ -268,6 +283,7 @@ export function Leads() {
         assigned_to_id: "",
         first_name: "",
         company: "",
+        source: "direct_call",
         remarks: "",
       });
       await loadLeads();
@@ -829,14 +845,9 @@ export function Leads() {
                     <label className="text-[11px] font-semibold text-muted-foreground">Lead Source</label>
                     <select value={formData.source} onChange={e => setFormData({...formData, source: e.target.value})} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground capitalize">
                       <option value="">Unknown Source</option>
-                      <option value="whatsapp">WhatsApp</option>
-                      <option value="website">Website</option>
-                      <option value="referral">Referral</option>
-                      <option value="direct_call">Direct Call</option>
-                      <option value="instagram">Instagram</option>
-                      <option value="call_inquiry">Call Inquiry</option>
-                      <option value="indiamart">India Mart</option>
-                      <option value="other">Other</option>
+                      {LEAD_SOURCE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
                     </select>
                   </div>
                   <div className="flex flex-col gap-1.5">
@@ -1009,6 +1020,19 @@ export function Leads() {
                     placeholder="Company"
                   />
                 </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[11px] font-semibold text-muted-foreground">Lead Source</label>
+                <select
+                  value={quickAssignForm.source}
+                  onChange={e => setQuickAssignForm({ ...quickAssignForm, source: e.target.value })}
+                  className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-yellow-500 text-foreground capitalize"
+                >
+                  {LEAD_SOURCE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
               </div>
 
               <div className="flex flex-col gap-1.5">
