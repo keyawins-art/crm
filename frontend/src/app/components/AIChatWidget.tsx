@@ -10,6 +10,7 @@ interface Message {
 
 export function AIChatWidget() {
   const [isOpen, setIsOpen] = useState(false);
+  const [isHidden, setIsHidden] = useState(false);
   const [messages, setMessages] = useState<Message[]>([
     {
       role: "assistant",
@@ -32,7 +33,10 @@ export function AIChatWidget() {
       })
       .catch(() => setReady(false));
 
-    const handleOpenEvent = () => setIsOpen(true);
+    const handleOpenEvent = () => {
+      setIsHidden(false);
+      setIsOpen(true);
+    };
     window.addEventListener("open-ai-chat", handleOpenEvent);
     return () => window.removeEventListener("open-ai-chat", handleOpenEvent);
   }, []);
@@ -94,33 +98,42 @@ export function AIChatWidget() {
     { label: "⚡ Pending Tasks", query: "What tasks do I need to finish today?" },
   ];
 
+  if (isHidden && !isOpen) {
+    return null;
+  }
+
   return (
-    <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end">
+    <div className="fixed bottom-4 right-4 z-40 flex flex-col items-end">
       {/* Floating Animated Mascot Button (When Closed) */}
       {!isOpen && (
-        <button
-          onClick={() => setIsOpen(true)}
-          className="group relative flex items-center justify-center w-14 h-14 rounded-full bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 text-white shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95 transition-all duration-300 animate-pulse"
-          title="Open AI Chatbot"
-        >
-          {/* Animated Glow Ring */}
-          <span className="absolute -inset-1 rounded-full bg-gradient-to-r from-indigo-500 to-pink-500 opacity-75 blur transition duration-500 group-hover:opacity-100 animate-tilt"></span>
-          
-          {/* Cartoon Robot Mascot Icon */}
-          <div className="relative flex items-center justify-center w-full h-full rounded-full bg-slate-900 border border-white/20">
-            <Bot size={26} className="text-indigo-400 group-hover:rotate-12 transition-transform duration-300" />
-            <span className="absolute top-1 right-1 flex h-3 w-3">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500 border border-slate-900"></span>
-            </span>
-          </div>
-
-          {/* Floating Speech Badge */}
-          <div className="absolute -top-9 right-0 bg-slate-900 border border-indigo-500/30 text-white text-[11px] font-medium px-2.5 py-1 rounded-full shadow-lg whitespace-nowrap flex items-center gap-1.5 opacity-90 group-hover:opacity-100 transition-opacity">
-            <Sparkles size={12} className="text-amber-400 animate-spin" />
-            <span>AI Copilot</span>
-          </div>
-        </button>
+        <div className="group relative">
+          <button
+            type="button"
+            onClick={() => setIsHidden(true)}
+            className="hidden group-hover:flex absolute -top-2 -left-2 z-10 w-5 h-5 rounded-full bg-slate-800 border border-border text-slate-300 hover:text-white items-center justify-center shadow cursor-pointer"
+            title="Hide Copilot Button"
+          >
+            <X size={10} />
+          </button>
+          <button
+            onClick={() => setIsOpen(true)}
+            className="relative flex items-center justify-center w-11 h-11 rounded-full bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 text-white shadow-xl hover:shadow-2xl hover:scale-105 active:scale-95 transition-all duration-300 cursor-pointer"
+            title="Open AI Copilot"
+          >
+            <span className="absolute -inset-0.5 rounded-full bg-gradient-to-r from-indigo-500 to-pink-500 opacity-60 blur transition duration-500 group-hover:opacity-100"></span>
+            <div className="relative flex items-center justify-center w-full h-full rounded-full bg-slate-900 border border-white/20">
+              <Bot size={20} className="text-indigo-400 group-hover:rotate-12 transition-transform duration-300" />
+              <span className="absolute top-0.5 right-0.5 flex h-2.5 w-2.5">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500 border border-slate-900"></span>
+              </span>
+            </div>
+            <div className="hidden group-hover:flex absolute -top-8 right-0 bg-slate-900 border border-indigo-500/30 text-white text-[10px] font-medium px-2 py-0.5 rounded-full shadow-lg whitespace-nowrap items-center gap-1">
+              <Sparkles size={10} className="text-amber-400" />
+              <span>AI Copilot</span>
+            </div>
+          </button>
+        </div>
       )}
 
       {/* Floating Chat Popup Window */}
