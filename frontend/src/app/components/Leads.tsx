@@ -43,8 +43,11 @@ export function Leads() {
 
   const [leads, setLeads] = useState<any[]>([]);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(500);
+  const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [statusFilter, setStatusFilter] = useState(() =>
     searchParams.get("tab") === "new_assigned" ? "new_assigned" : "All"
@@ -118,12 +121,27 @@ export function Leads() {
     }
   }, [canQuickAssign]);
 
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [search]);
+
   const loadLeads = useCallback(async () => {
     try {
       setLoading(true);
-      const extraParams =
-        statusFilter === "new_assigned" ? { is_assignment_checked: false } : undefined;
-      const res = await leadsAPI.list(page, 20, extraParams);
+      const extraParams: Record<string, string | boolean> = {};
+      if (statusFilter === "new_assigned") {
+        extraParams.is_assignment_checked = false;
+      } else if (statusFilter !== "All") {
+        extraParams.status = statusFilter;
+      }
+      if (debouncedSearch) {
+        extraParams.search = debouncedSearch;
+      }
+      const res = await leadsAPI.list(page, pageSize, extraParams);
       const items = (res.data.items || []).map((l: any) => ({
         ...l,
         status: l.status ? l.status.toLowerCase() : "new",
@@ -131,12 +149,13 @@ export function Leads() {
       }));
       setLeads(items);
       setTotal(res.data.total || 0);
+      setTotalPages(res.data.pages || 1);
     } catch (err) {
       console.error("Failed to load leads:", err);
     } finally {
       setLoading(false);
     }
-  }, [page, statusFilter]);
+  }, [page, pageSize, statusFilter, debouncedSearch]);
 
   useEffect(() => {
     if (searchParams.get("tab") === "new_assigned") {
@@ -740,6 +759,47 @@ export function Leads() {
             <UserPlus size={32} className="text-muted-foreground/30 mb-3" />
             <p className="text-sm font-medium text-muted-foreground">No leads found</p>
             <p className="text-xs text-muted-foreground/60 mt-1">Try adjusting your search or create a new lead</p>
+          </div>
+        )}
+
+        {total > 0 && (
+          <div className="flex items-center justify-between px-6 py-3 border-t border-border bg-card/80 sticky bottom-0">
+            <div className="flex items-center gap-3">
+              <span className="text-[11px] font-mono text-muted-foreground">
+                Page {page} of {totalPages} • {total} total leads
+              </span>
+              <select
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setPage(1);
+                }}
+                className="px-2 py-1 text-[11px] bg-secondary/60 border border-border rounded text-foreground cursor-pointer"
+              >
+                <option value={50}>50 / page</option>
+                <option value={100}>100 / page</option>
+                <option value={200}>200 / page</option>
+                <option value={500}>All (500 / page)</option>
+              </select>
+            </div>
+            {totalPages > 1 && (
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={page <= 1}
+                  className="px-3 py-1 text-xs font-medium border border-border rounded hover:bg-secondary disabled:opacity-40 cursor-pointer"
+                >
+                  Previous
+                </button>
+                <button
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={page >= totalPages}
+                  className="px-3 py-1 text-xs font-medium border border-border rounded hover:bg-secondary disabled:opacity-40 cursor-pointer"
+                >
+                  Next
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
