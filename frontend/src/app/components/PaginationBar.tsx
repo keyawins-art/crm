@@ -39,7 +39,7 @@ export function PaginationBar({
   const visiblePages = getVisiblePages(page, totalPages);
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 border-t border-border bg-card/90 sticky bottom-0 z-10">
+    <div className="flex flex-wrap items-center justify-between gap-3 pl-6 pr-24 py-3 border-t border-border bg-card/90 sticky bottom-0 z-10">
       <div className="flex items-center gap-3">
         <span className="text-[11px] font-mono text-muted-foreground">
           Showing {startItem}–{endItem} of {total} {itemLabel} (Page {page} / {totalPages})
