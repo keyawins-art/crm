@@ -413,6 +413,7 @@ def list_accounts(
     industry: Optional[str] = None,
     type: Optional[str] = None,
     is_assignment_checked: Optional[bool] = None,
+    is_callback_reminder: Optional[bool] = None,
 ):
     query = db.query(Account)
     if not include_deleted:
@@ -420,6 +421,8 @@ def list_accounts(
 
     if is_assignment_checked is not None:
         query = query.filter(Account.is_assignment_checked == is_assignment_checked)
+    if is_callback_reminder is not None:
+        query = query.filter(Account.is_callback_reminder == is_callback_reminder)
 
     # RLS Enforcement
     if current_user.role and current_user.role.name == "Sales Executive":
@@ -465,7 +468,7 @@ def list_accounts(
             pass
 
     # Dynamic Field Filtering
-    known_params = {"page", "size", "sort", "order", "include_deleted", "search", "type", "is_assignment_checked"}
+    known_params = {"page", "size", "sort", "order", "include_deleted", "search", "type", "is_assignment_checked", "is_callback_reminder"}
     for key, value in request.query_params.items():
         if key not in known_params and hasattr(Account, key):
             query = query.filter(getattr(Account, key) == value)
@@ -1500,6 +1503,7 @@ def list_leads(
     search: Optional[str] = None,
     status: Optional[str] = None,
     is_assignment_checked: Optional[bool] = None,
+    is_callback_reminder: Optional[bool] = None,
 ):
     query = db.query(Lead)
     if not include_deleted:
@@ -1507,6 +1511,8 @@ def list_leads(
 
     if is_assignment_checked is not None:
         query = query.filter(Lead.is_assignment_checked == is_assignment_checked)
+    if is_callback_reminder is not None:
+        query = query.filter(Lead.is_callback_reminder == is_callback_reminder)
 
     # RLS Enforcement
     if current_user.role and current_user.role.name == "Sales Executive":
@@ -1537,7 +1543,7 @@ def list_leads(
             pass
 
     # Dynamic Field Filtering
-    known_params = {"page", "size", "sort", "order", "include_deleted", "search", "status", "is_assignment_checked"}
+    known_params = {"page", "size", "sort", "order", "include_deleted", "search", "status", "is_assignment_checked", "is_callback_reminder"}
     for key, value in request.query_params.items():
         if key not in known_params and hasattr(Lead, key):
             query = query.filter(getattr(Lead, key) == value)

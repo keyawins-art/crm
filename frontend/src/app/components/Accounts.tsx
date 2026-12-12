@@ -49,10 +49,13 @@ export function Accounts() {
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
-  const [statusFilter, setStatusFilter] = useState<string>(() =>
-    searchParams.get("tab") === "new_assigned" ? "new_assigned" : "All"
-  );
+  const [statusFilter, setStatusFilter] = useState<string>(() => {
+    const tab = searchParams.get("tab");
+    if (tab === "new_assigned" || tab === "callback_reminder") return tab;
+    return "All";
+  });
   const [newAssignedCount, setNewAssignedCount] = useState(0);
+  const [callbackReminderCount, setCallbackReminderCount] = useState(0);
   const [checkingId, setCheckingId] = useState<string | null>(null);
 
   const [selectedAccount, setSelectedAccount] = useState<any | null>(null);
@@ -109,11 +112,17 @@ export function Accounts() {
   const loadNewAssignedCount = useCallback(async () => {
     try {
       if (isAdminOrManager) {
-        const res = await accountsAPI.list(1, 1, { is_assignment_checked: false });
-        setNewAssignedCount(res.data.total || 0);
+        const [newRes, cbRes] = await Promise.all([
+          accountsAPI.list(1, 1, { is_assignment_checked: false }),
+          accountsAPI.list(1, 1, { is_callback_reminder: true }),
+        ]);
+        setNewAssignedCount(newRes.data.total || 0);
+        setCallbackReminderCount(cbRes.data.total || 0);
       } else {
         const res = await accountsAPI.newAssigned();
-        setNewAssignedCount(Array.isArray(res.data) ? res.data.length : 0);
+        const list = Array.isArray(res.data) ? res.data : [];
+        setNewAssignedCount(list.length);
+        setCallbackReminderCount(list.filter((a: any) => a.is_callback_reminder).length);
       }
     } catch (err) {
       console.error("Failed to load new assigned customer count:", err);
@@ -134,6 +143,8 @@ export function Accounts() {
       const extraParams: Record<string, string | boolean> = {};
       if (statusFilter === "new_assigned") {
         extraParams.is_assignment_checked = false;
+      } else if (statusFilter === "callback_reminder") {
+        extraParams.is_callback_reminder = true;
       } else if (statusFilter === "prospect" || statusFilter === "customer") {
         extraParams.type = statusFilter;
       }
@@ -152,8 +163,10 @@ export function Accounts() {
   }, [statusFilter, page, pageSize, debouncedSearch]);
 
   useEffect(() => {
-    if (searchParams.get("tab") === "new_assigned") {
-      setStatusFilter("new_assigned");
+    const tab = searchParams.get("tab");
+    if (tab === "new_assigned" || tab === "callback_reminder") {
+      setStatusFilter(tab);
+      setPage(1);
     }
   }, [searchParams]);
 
@@ -322,8 +335,8 @@ export function Accounts() {
   const handleFilterChange = (nextFilter: string) => {
     setStatusFilter(nextFilter);
     setPage(1);
-    if (nextFilter === "new_assigned") {
-      setSearchParams({ tab: "new_assigned" });
+    if (nextFilter === "new_assigned" || nextFilter === "callback_reminder") {
+      setSearchParams({ tab: nextFilter });
     } else if (searchParams.get("tab")) {
       setSearchParams({});
     }
@@ -336,6 +349,8 @@ export function Accounts() {
         ? true
         : statusFilter === "new_assigned"
         ? a.is_assignment_checked === false
+        : statusFilter === "callback_reminder"
+        ? a.is_callback_reminder === true
         : statusFilter === "followup_due"
         ? Boolean(a.next_followup_date)
         : typeLower === statusFilter;
@@ -371,6 +386,7 @@ export function Accounts() {
   const filterTabs = [
     { id: "All", label: "All" },
     { id: "new_assigned", label: "New Assigned" },
+    { id: "callback_reminder", label: "Callback Reminder" },
     { id: "followup_due", label: "Follow-up Due" },
     { id: "prospect", label: "Prospect" },
     { id: "customer", label: "Customer" },
@@ -398,9 +414,13 @@ export function Accounts() {
                 statusFilter === t.id
                   ? t.id === "new_assigned"
                     ? "bg-yellow-500 text-black font-semibold"
+                    : t.id === "callback_reminder"
+                    ? "bg-orange-500 text-white font-semibold"
                     : "bg-primary text-white"
                   : t.id === "new_assigned" && newAssignedCount > 0
                   ? "text-yellow-400 bg-yellow-500/10 hover:bg-yellow-500/20"
+                  : t.id === "callback_reminder" && callbackReminderCount > 0
+                  ? "text-orange-400 bg-orange-500/10 hover:bg-orange-500/20"
                   : "text-muted-foreground hover:text-foreground hover:bg-white/5"
               }`}
             >
@@ -414,6 +434,17 @@ export function Accounts() {
                   }`}
                 >
                   {newAssignedCount}
+                </span>
+              )}
+              {t.id === "callback_reminder" && callbackReminderCount > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold ${
+                    statusFilter === "callback_reminder"
+                      ? "bg-black/20 text-white"
+                      : "bg-orange-500 text-white"
+                  }`}
+                >
+                  {callbackReminderCount}
                 </span>
               )}
             </button>
