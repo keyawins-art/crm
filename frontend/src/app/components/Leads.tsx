@@ -50,16 +50,19 @@ export function Leads() {
   const [pageSize, setPageSize] = useState(500);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
-  const [statusFilter, setStatusFilter] = useState(() =>
-    searchParams.get("tab") === "new_assigned" ? "new_assigned" : "All"
-  );
+  const [statusFilter, setStatusFilter] = useState(() => {
+    const tab = searchParams.get("tab");
+    if (tab === "new_assigned" || tab === "callback_reminder") return tab;
+    return "All";
+  });
   const [newAssignedCount, setNewAssignedCount] = useState(0);
+  const [callbackReminderCount, setCallbackReminderCount] = useState(0);
   const [checkingId, setCheckingId] = useState<string | null>(null);
   const [sortByPriority, setSortByPriority] = useState(false);
   const [users, setUsers] = useState<any[]>([]);
   const [scoringId, setScoringId] = useState<string | null>(null);
 
-  const statuses = ["All", "new_assigned", "new", "assigned", "in_process", "converted", "recycled", "dead"];
+  const statuses = ["All", "new_assigned", "callback_reminder", "new", "assigned", "in_process", "converted", "recycled", "dead"];
 
   // Quick Assign Mobile Modal State
   const [isQuickAssignOpen, setIsQuickAssignOpen] = useState(false);
@@ -111,11 +114,17 @@ export function Leads() {
   const loadNewAssignedCount = useCallback(async () => {
     try {
       if (canQuickAssign) {
-        const res = await leadsAPI.list(1, 1, { is_assignment_checked: false });
-        setNewAssignedCount(res.data.total || 0);
+        const [newRes, cbRes] = await Promise.all([
+          leadsAPI.list(1, 1, { is_assignment_checked: false }),
+          leadsAPI.list(1, 1, { is_callback_reminder: true }),
+        ]);
+        setNewAssignedCount(newRes.data.total || 0);
+        setCallbackReminderCount(cbRes.data.total || 0);
       } else {
         const res = await leadsAPI.newAssigned();
-        setNewAssignedCount(Array.isArray(res.data) ? res.data.length : 0);
+        const list = Array.isArray(res.data) ? res.data : [];
+        setNewAssignedCount(list.length);
+        setCallbackReminderCount(list.filter((l: any) => l.is_callback_reminder).length);
       }
     } catch (err) {
       console.error("Failed to load new assigned count:", err);
@@ -136,6 +145,8 @@ export function Leads() {
       const extraParams: Record<string, string | boolean> = {};
       if (statusFilter === "new_assigned") {
         extraParams.is_assignment_checked = false;
+      } else if (statusFilter === "callback_reminder") {
+        extraParams.is_callback_reminder = true;
       } else if (statusFilter !== "All") {
         extraParams.status = statusFilter;
       }
@@ -159,8 +170,9 @@ export function Leads() {
   }, [page, pageSize, statusFilter, debouncedSearch]);
 
   useEffect(() => {
-    if (searchParams.get("tab") === "new_assigned") {
-      setStatusFilter("new_assigned");
+    const tab = searchParams.get("tab");
+    if (tab === "new_assigned" || tab === "callback_reminder") {
+      setStatusFilter(tab);
       setPage(1);
     }
   }, [searchParams]);
@@ -396,8 +408,8 @@ export function Leads() {
   const handleStatusFilterChange = (nextStatus: string) => {
     setStatusFilter(nextStatus);
     setPage(1);
-    if (nextStatus === "new_assigned") {
-      setSearchParams({ tab: "new_assigned" });
+    if (nextStatus === "new_assigned" || nextStatus === "callback_reminder") {
+      setSearchParams({ tab: nextStatus });
     } else if (searchParams.get("tab")) {
       setSearchParams({});
     }
@@ -410,6 +422,8 @@ export function Leads() {
         ? true
         : statusFilter === "new_assigned"
         ? l.is_assignment_checked === false
+        : statusFilter === "callback_reminder"
+        ? l.is_callback_reminder === true
         : l.status === statusFilter;
     if (!q) return matchStatus;
 
@@ -458,13 +472,17 @@ export function Leads() {
             <button
               key={s}
               onClick={() => handleStatusFilterChange(s)}
-              className={`px-2.5 py-1.5 text-[11px] font-medium transition-colors flex items-center gap-1.5 ${
+              className={`px-2.5 py-1.5 text-[11px] font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
                 statusFilter === s
                   ? s === "new_assigned"
                     ? "bg-yellow-500 text-black font-semibold"
+                    : s === "callback_reminder"
+                    ? "bg-orange-500 text-white font-semibold"
                     : "bg-primary text-white"
                   : s === "new_assigned" && newAssignedCount > 0
                   ? "text-yellow-400 bg-yellow-500/10 hover:bg-yellow-500/20"
+                  : s === "callback_reminder" && callbackReminderCount > 0
+                  ? "text-orange-400 bg-orange-500/10 hover:bg-orange-500/20"
                   : "text-muted-foreground hover:text-foreground hover:bg-white/5"
               }`}
             >
@@ -473,6 +491,8 @@ export function Leads() {
                   ? "All"
                   : s === "new_assigned"
                   ? "New Assigned"
+                  : s === "callback_reminder"
+                  ? "Callback Reminder"
                   : statusConfig[s]?.label || s}
               </span>
               {s === "new_assigned" && newAssignedCount > 0 && (
@@ -484,6 +504,17 @@ export function Leads() {
                   }`}
                 >
                   {newAssignedCount}
+                </span>
+              )}
+              {s === "callback_reminder" && callbackReminderCount > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold ${
+                    statusFilter === "callback_reminder"
+                      ? "bg-black/20 text-white"
+                      : "bg-orange-500 text-white"
+                  }`}
+                >
+                  {callbackReminderCount}
                 </span>
               )}
             </button>

@@ -270,8 +270,11 @@ export function NewAssignedPopup({ onCountChange }: NewAssignedPopupProps) {
             {hasAccounts && (
               <button
                 onClick={() => {
+                  const onlyCallbacks = items
+                    .filter((i) => i.entity_type === "account")
+                    .every((i) => i.is_callback_reminder);
                   setIsOpen(false);
-                  navigate("/accounts?tab=new_assigned");
+                  navigate(`/accounts?tab=${onlyCallbacks ? "callback_reminder" : "new_assigned"}`);
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-primary text-white text-xs font-medium hover:bg-primary/90 transition-colors cursor-pointer"
               >
@@ -282,8 +285,11 @@ export function NewAssignedPopup({ onCountChange }: NewAssignedPopupProps) {
             {hasLeads && (
               <button
                 onClick={() => {
+                  const onlyCallbacks = items
+                    .filter((i) => i.entity_type === "lead")
+                    .every((i) => i.is_callback_reminder);
                   setIsOpen(false);
-                  navigate("/leads?tab=new_assigned");
+                  navigate(`/leads?tab=${onlyCallbacks ? "callback_reminder" : "new_assigned"}`);
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-yellow-500 text-black text-xs font-semibold hover:bg-yellow-400 transition-colors cursor-pointer"
               >
