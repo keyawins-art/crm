@@ -19,6 +19,7 @@ import { getUser } from "../../lib/auth";
 import { formatDateTimeParts } from "../../lib/date";
 import { Customer360Modal } from "./Customer360Modal";
 import { TrackRecordModal } from "./TrackRecordModal";
+import { PaginationBar } from "./PaginationBar";
 
 const STAGE_LABELS: Record<string, string> = {
   prospecting: "Prospecting",
@@ -44,6 +45,7 @@ export function Accounts() {
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
@@ -138,7 +140,7 @@ export function Accounts() {
       if (debouncedSearch) {
         extraParams.search = debouncedSearch;
       }
-      const res = await accountsAPI.list(page, 50, extraParams);
+      const res = await accountsAPI.list(page, pageSize, extraParams);
       setAccounts(res.data.items || []);
       setTotal(res.data.total || 0);
       setTotalPages(res.data.pages || 1);
@@ -147,7 +149,7 @@ export function Accounts() {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, page, debouncedSearch]);
+  }, [statusFilter, page, pageSize, debouncedSearch]);
 
   useEffect(() => {
     if (searchParams.get("tab") === "new_assigned") {
@@ -440,6 +442,7 @@ export function Accounts() {
               <table className="w-full text-xs border-collapse">
                 <thead className="sticky top-0 z-10">
                   <tr className="bg-card border-b border-border">
+                    <th className="px-3 py-2.5 text-left text-[10px] font-semibold text-muted-foreground uppercase tracking-wider w-12">#</th>
                     <th className="px-4 py-2.5 text-left text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Company & Contact</th>
                     <th className="px-3 py-2.5 text-left text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Phone / Location</th>
                     <th className="px-3 py-2.5 text-left text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Type & Assignee</th>
@@ -452,7 +455,8 @@ export function Accounts() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map((acc) => {
+                  {filtered.map((acc, idx) => {
+                    const rowIndex = (page - 1) * pageSize + idx + 1;
                     const assignedUser = users.find((u) => u.id === acc.owner_id);
                     const assigneeName = assignedUser
                       ? `${assignedUser.first_name} ${assignedUser.last_name || ""}`.trim()
@@ -476,6 +480,9 @@ export function Accounts() {
                             : "cursor-pointer border-b border-border hover:bg-white/[0.02] transition-colors align-top"
                         }
                       >
+                        <td className="px-3 py-2.5 font-mono text-[11px] text-muted-foreground select-none">
+                          {rowIndex}
+                        </td>
                         <td className="px-4 py-2.5">
                           <div className="flex items-start gap-2.5">
                             <div
@@ -707,29 +714,18 @@ export function Accounts() {
             </div>
           )}
 
-          {totalPages > 1 && (
-            <div className="flex items-center justify-between px-6 py-3 border-t border-border bg-card/80 sticky bottom-0">
-              <span className="text-[11px] font-mono text-muted-foreground">
-                Page {page} of {totalPages} • {total} total customers
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  disabled={page <= 1}
-                  className="px-3 py-1 text-xs font-medium border border-border rounded hover:bg-secondary disabled:opacity-40 cursor-pointer"
-                >
-                  Previous
-                </button>
-                <button
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={page >= totalPages}
-                  className="px-3 py-1 text-xs font-medium border border-border rounded hover:bg-secondary disabled:opacity-40 cursor-pointer"
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          )}
+          <PaginationBar
+            page={page}
+            totalPages={totalPages}
+            pageSize={pageSize}
+            total={total}
+            itemLabel="customers"
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+          />
         </div>
 
         {/* Customer 360 Modal */}
