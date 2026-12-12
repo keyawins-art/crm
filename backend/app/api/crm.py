@@ -1493,11 +1493,12 @@ def list_leads(
     current_user: User = Depends(require_permission("leads:read")),
     db: Session = Depends(get_db),
     page: int = Query(1, ge=1, description="Page number"),
-    size: int = Query(20, ge=1, le=100, description="Items per page"),
+    size: int = Query(50, ge=1, le=1000, description="Items per page"),
     sort: Optional[str] = Query(None, description="Field to sort by"),
     order: str = Query("desc", pattern="^(asc|desc)$", description="Sort order"),
     include_deleted: bool = False,
     search: Optional[str] = None,
+    status: Optional[str] = None,
     is_assignment_checked: Optional[bool] = None,
 ):
     query = db.query(Lead)
@@ -1522,15 +1523,21 @@ def list_leads(
 
     if search:
         search_filters = []
-        for field in ['name', 'first_name', 'last_name', 'email', 'phone', 'mobile', 'company', 'subject']:
+        for field in ['name', 'first_name', 'last_name', 'email', 'phone', 'mobile', 'company', 'subject', 'address', 'requirements', 'remarks', 'source']:
             if hasattr(Lead, field):
                 search_filters.append(getattr(Lead, field).ilike(f"%{search}%"))
         if search_filters:
             from sqlalchemy import or_
             query = query.filter(or_(*search_filters))
 
+    if status:
+        try:
+            query = query.filter(Lead.status == LeadStatus(status.strip().upper()))
+        except Exception:
+            pass
+
     # Dynamic Field Filtering
-    known_params = {"page", "size", "sort", "order", "include_deleted", "search", "is_assignment_checked"}
+    known_params = {"page", "size", "sort", "order", "include_deleted", "search", "status", "is_assignment_checked"}
     for key, value in request.query_params.items():
         if key not in known_params and hasattr(Lead, key):
             query = query.filter(getattr(Lead, key) == value)
