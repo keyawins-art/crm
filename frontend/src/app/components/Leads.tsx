@@ -8,6 +8,7 @@ import { accountsAPI, leadsAPI, usersAPI, aiAPI } from "../../lib/api";
 import { getUser } from "../../lib/auth";
 import { formatDateTimeParts } from "../../lib/date";
 import { TrackRecordModal } from "./TrackRecordModal";
+import { PaginationBar } from "./PaginationBar";
 
 type LeadStatus = "new" | "assigned" | "in_process" | "converted" | "recycled" | "dead";
 
@@ -528,6 +529,7 @@ export function Leads() {
             <table className="w-full text-xs border-collapse">
               <thead className="sticky top-0 z-10">
                 <tr className="bg-card border-b border-border">
+                  <th className="px-3 py-2.5 text-left text-[10px] font-semibold text-muted-foreground uppercase tracking-wider w-12">#</th>
                   <th className="px-4 py-2.5 text-left text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Company & Person</th>
                   <th className="px-3 py-2.5 text-left text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Contact Info</th>
                   <th className="px-3 py-2.5 text-left text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Address</th>
@@ -541,7 +543,8 @@ export function Leads() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map(lead => {
+                {filtered.map((lead, idx) => {
+                  const rowIndex = (page - 1) * pageSize + idx + 1;
                   const st = statusConfig[lead.status] || statusConfig.new;
                   const initials = `${(lead.company || lead.first_name || "?")[0]}`.toUpperCase();
                   const assignedUser = users.find(u => u.id === lead.assigned_to_id);
@@ -558,6 +561,9 @@ export function Leads() {
                           : "border-b border-border hover:bg-white/[0.02] transition-colors align-top"
                       }
                     >
+                      <td className="px-3 py-3 font-mono text-[11px] text-muted-foreground select-none">
+                        {rowIndex}
+                      </td>
                       <td className="px-4 py-3">
                         <div className="flex items-start gap-2.5">
                           <div
@@ -762,46 +768,18 @@ export function Leads() {
           </div>
         )}
 
-        {total > 0 && (
-          <div className="flex items-center justify-between px-6 py-3 border-t border-border bg-card/80 sticky bottom-0">
-            <div className="flex items-center gap-3">
-              <span className="text-[11px] font-mono text-muted-foreground">
-                Page {page} of {totalPages} • {total} total leads
-              </span>
-              <select
-                value={pageSize}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
-                  setPage(1);
-                }}
-                className="px-2 py-1 text-[11px] bg-secondary/60 border border-border rounded text-foreground cursor-pointer"
-              >
-                <option value={50}>50 / page</option>
-                <option value={100}>100 / page</option>
-                <option value={200}>200 / page</option>
-                <option value={500}>All (500 / page)</option>
-              </select>
-            </div>
-            {totalPages > 1 && (
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  disabled={page <= 1}
-                  className="px-3 py-1 text-xs font-medium border border-border rounded hover:bg-secondary disabled:opacity-40 cursor-pointer"
-                >
-                  Previous
-                </button>
-                <button
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={page >= totalPages}
-                  className="px-3 py-1 text-xs font-medium border border-border rounded hover:bg-secondary disabled:opacity-40 cursor-pointer"
-                >
-                  Next
-                </button>
-              </div>
-            )}
-          </div>
-        )}
+        <PaginationBar
+          page={page}
+          totalPages={totalPages}
+          pageSize={pageSize}
+          total={total}
+          itemLabel="leads"
+          onPageChange={setPage}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(1);
+          }}
+        />
       </div>
 
       {/* Modal */}
