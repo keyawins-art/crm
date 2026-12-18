@@ -482,10 +482,18 @@ def list_accounts(
             query = query.order_by(sort_attr.asc())
     else:
         if order == "desc":
+            from sqlalchemy import case
+            sort_ts = case(
+                (
+                    or_(Account.is_callback_reminder == True, Account.is_assignment_checked == False),
+                    func.coalesce(Account.assigned_at, Account.created_at),
+                ),
+                else_=Account.created_at,
+            )
             query = query.order_by(
                 Account.is_callback_reminder.desc(),
                 Account.is_assignment_checked.asc(),
-                func.coalesce(Account.assigned_at, Account.created_at).desc(),
+                sort_ts.desc(),
             )
         else:
             query = query.order_by(Account.created_at.asc())
@@ -1615,10 +1623,18 @@ def list_leads(
             query = query.order_by(sort_attr.asc())
     else:
         if order == "desc":
+            from sqlalchemy import case
+            sort_ts = case(
+                (
+                    or_(Lead.is_callback_reminder == True, Lead.is_assignment_checked == False),
+                    func.coalesce(Lead.assigned_at, Lead.created_at),
+                ),
+                else_=Lead.created_at,
+            )
             query = query.order_by(
                 Lead.is_callback_reminder.desc(),
                 Lead.is_assignment_checked.asc(),
-                func.coalesce(Lead.assigned_at, Lead.created_at).desc(),
+                sort_ts.desc(),
             )
         else:
             query = query.order_by(Lead.created_at.asc())
@@ -3224,10 +3240,12 @@ def _save_interaction(
         elif lead.status in (LeadStatus.NEW, LeadStatus.ASSIGNED):
             lead.status = LeadStatus.IN_PROCESS
 
-        if not lead.is_assignment_checked and lead.assigned_to_id == current_user.id:
+        if (not lead.is_assignment_checked or lead.is_callback_reminder) and (
+            lead.assigned_to_id == current_user.id or _is_admin_or_manager(current_user)
+        ):
             lead.is_assignment_checked = True
             lead.is_callback_reminder = False
-            lead.assignment_checked_at = now_utc
+            lead.assignment_checked_at = lead.assignment_checked_at or now_utc
 
         if payload.next_action or payload.next_followup_date:
             next_title = (payload.next_action or "").strip() or f"Follow up: {lead.full_name}"
@@ -3284,10 +3302,12 @@ def _save_interaction(
             )
             db.add(call_obj)
 
-        if not account.is_assignment_checked and account.owner_id == current_user.id:
+        if (not account.is_assignment_checked or account.is_callback_reminder) and (
+            account.owner_id == current_user.id or _is_admin_or_manager(current_user)
+        ):
             account.is_assignment_checked = True
             account.is_callback_reminder = False
-            account.assignment_checked_at = now_utc
+            account.assignment_checked_at = account.assignment_checked_at or now_utc
 
         if payload.next_action or payload.next_followup_date:
             next_title = (payload.next_action or "").strip() or f"Follow up: {account.name}"
