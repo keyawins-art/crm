@@ -473,7 +473,7 @@ def list_accounts(
         if key not in known_params and hasattr(Account, key):
             query = query.filter(getattr(Account, key) == value)
 
-    # Sorting
+    # Sorting — pin active callback reminders & unchecked assignments at top
     if sort and hasattr(Account, sort):
         sort_attr = getattr(Account, sort)
         if order == "desc":
@@ -481,12 +481,14 @@ def list_accounts(
         else:
             query = query.order_by(sort_attr.asc())
     else:
-        # Default sort by created_at if it exists
-        if hasattr(Account, 'created_at'):
-            if order == "desc":
-                query = query.order_by(Account.created_at.desc())
-            else:
-                query = query.order_by(Account.created_at.asc())
+        if order == "desc":
+            query = query.order_by(
+                Account.is_callback_reminder.desc(),
+                Account.is_assignment_checked.asc(),
+                func.coalesce(Account.assigned_at, Account.created_at).desc(),
+            )
+        else:
+            query = query.order_by(Account.created_at.asc())
 
     total = query.count()
     offset = (page - 1) * size
@@ -542,7 +544,7 @@ def check_account_assignment(
     current_user: User = Depends(require_permission("accounts:read")),
     db: Session = Depends(get_db),
 ):
-    """Mark a newly assigned or callback-reminded customer as checked."""
+    """Mark a newly assigned or callback-reminded customer as acknowledged (keeps callback reminder active until completed)."""
     obj = db.query(Account).filter(Account.id == id, Account.is_deleted == False).first()
     if not obj:
         raise HTTPException(status_code=404, detail="Customer not found")
@@ -553,10 +555,38 @@ def check_account_assignment(
             detail="Only the assigned executive or an admin can check this customer.",
         )
 
-    if not obj.is_assignment_checked or obj.is_callback_reminder:
+    if not obj.is_assignment_checked:
+        obj.is_assignment_checked = True
+        obj.assignment_checked_at = datetime.now(timezone.utc)
+        log_audit(db, current_user, AuditAction.UPDATED, obj.__class__.__name__, obj.id)
+        db.commit()
+        db.refresh(obj)
+
+    return _enrich_account_summaries(db, [obj])[0]
+
+
+@router.post("/accounts/{id}/complete-callback", response_model=AccountRead)
+def complete_account_callback(
+    id: UUID,
+    current_user: User = Depends(require_permission("accounts:read")),
+    db: Session = Depends(get_db),
+):
+    """Clear active callback reminder on a Customer once the callback is completed."""
+    obj = db.query(Account).filter(Account.id == id, Account.is_deleted == False).first()
+    if not obj:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    if obj.owner_id != current_user.id and not _is_admin_or_manager(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the assigned executive or an admin can complete this callback reminder.",
+        )
+
+    if obj.is_callback_reminder or not obj.is_assignment_checked:
+        now_utc = datetime.now(timezone.utc)
         obj.is_assignment_checked = True
         obj.is_callback_reminder = False
-        obj.assignment_checked_at = datetime.now(timezone.utc)
+        obj.assignment_checked_at = obj.assignment_checked_at or now_utc
         log_audit(db, current_user, AuditAction.UPDATED, obj.__class__.__name__, obj.id)
         db.commit()
         db.refresh(obj)
@@ -1417,7 +1447,7 @@ def check_lead_assignment(
     current_user: User = Depends(require_permission("leads:read")),
     db: Session = Depends(get_db),
 ):
-    """Mark an assigned lead as checked/acknowledged by the Sales Executive (or Admin)."""
+    """Acknowledge a newly assigned lead or callback reminder popup (keeps callback reminder active until called back)."""
     obj = db.query(Lead).filter(Lead.id == id, Lead.is_deleted == False).first()
     if not obj:
         raise HTTPException(status_code=404, detail="Lead not found")
@@ -1428,10 +1458,38 @@ def check_lead_assignment(
             detail="Only the assigned executive or an admin can check this assignment.",
         )
 
-    if not obj.is_assignment_checked or obj.is_callback_reminder:
+    if not obj.is_assignment_checked:
+        obj.is_assignment_checked = True
+        obj.assignment_checked_at = datetime.now(timezone.utc)
+        log_audit(db, current_user, AuditAction.UPDATED, obj.__class__.__name__, obj.id)
+        db.commit()
+        db.refresh(obj)
+
+    return obj
+
+
+@router.post("/leads/{id}/complete-callback", response_model=LeadRead)
+def complete_lead_callback(
+    id: UUID,
+    current_user: User = Depends(require_permission("leads:read")),
+    db: Session = Depends(get_db),
+):
+    """Clear active callback reminder on a Lead once the executive completes the callback."""
+    obj = db.query(Lead).filter(Lead.id == id, Lead.is_deleted == False).first()
+    if not obj:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    if obj.assigned_to_id != current_user.id and not _is_admin_or_manager(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the assigned executive or an admin can complete this callback reminder.",
+        )
+
+    if obj.is_callback_reminder or not obj.is_assignment_checked:
+        now_utc = datetime.now(timezone.utc)
         obj.is_assignment_checked = True
         obj.is_callback_reminder = False
-        obj.assignment_checked_at = datetime.now(timezone.utc)
+        obj.assignment_checked_at = obj.assignment_checked_at or now_utc
         log_audit(db, current_user, AuditAction.UPDATED, obj.__class__.__name__, obj.id)
         db.commit()
         db.refresh(obj)
@@ -1548,7 +1606,7 @@ def list_leads(
         if key not in known_params and hasattr(Lead, key):
             query = query.filter(getattr(Lead, key) == value)
 
-    # Sorting
+    # Sorting — pin active callback reminders & unchecked assignments at top
     if sort and hasattr(Lead, sort):
         sort_attr = getattr(Lead, sort)
         if order == "desc":
@@ -1556,12 +1614,14 @@ def list_leads(
         else:
             query = query.order_by(sort_attr.asc())
     else:
-        # Default sort by created_at if it exists
-        if hasattr(Lead, 'created_at'):
-            if order == "desc":
-                query = query.order_by(Lead.created_at.desc())
-            else:
-                query = query.order_by(Lead.created_at.asc())
+        if order == "desc":
+            query = query.order_by(
+                Lead.is_callback_reminder.desc(),
+                Lead.is_assignment_checked.asc(),
+                func.coalesce(Lead.assigned_at, Lead.created_at).desc(),
+            )
+        else:
+            query = query.order_by(Lead.created_at.asc())
 
     total = query.count()
     offset = (page - 1) * size

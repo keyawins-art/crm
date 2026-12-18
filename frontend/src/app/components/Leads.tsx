@@ -405,6 +405,21 @@ export function Leads() {
     }
   };
 
+  const handleCompleteCallback = async (id: string) => {
+    try {
+      setCheckingId(id);
+      await leadsAPI.completeCallback(id);
+      await loadLeads();
+      await loadNewAssignedCount();
+      window.dispatchEvent(new CustomEvent("leads-assignment-updated"));
+    } catch (err: any) {
+      console.error("Failed to complete callback reminder:", err);
+      alert(err.response?.data?.detail || "Failed to mark callback completed.");
+    } finally {
+      setCheckingId(null);
+    }
+  };
+
   const handleStatusFilterChange = (nextStatus: string) => {
     setStatusFilter(nextStatus);
     setPage(1);
@@ -580,8 +595,10 @@ export function Leads() {
                   const initials = `${(lead.company || lead.first_name || "?")[0]}`.toUpperCase();
                   const assignedUser = users.find(u => u.id === lead.assigned_to_id);
                   const isNewAssigned = lead.is_assignment_checked === false;
-                  const canCheckLead =
-                    isNewAssigned && (lead.assigned_to_id === currentUser?.id || canQuickAssign);
+                  const isCallbackReminder = lead.is_callback_reminder === true;
+                  const isOwnerOrAdmin = lead.assigned_to_id === currentUser?.id || canQuickAssign;
+                  const canCheckLead = isNewAssigned && isOwnerOrAdmin;
+                  const canCompleteCallback = !isNewAssigned && isCallbackReminder && isOwnerOrAdmin;
                   const displayPhone = lead.phone || lead.mobile;
                   return (
                     <tr
@@ -589,6 +606,8 @@ export function Leads() {
                       className={
                         isNewAssigned
                           ? "border-b border-yellow-500/30 bg-yellow-500/15 hover:bg-yellow-500/20 border-l-4 border-l-yellow-400 transition-colors align-top"
+                          : isCallbackReminder
+                          ? "border-b border-orange-500/30 bg-orange-500/15 hover:bg-orange-500/20 border-l-4 border-l-orange-500 transition-colors align-top"
                           : "border-b border-border hover:bg-white/[0.02] transition-colors align-top"
                       }
                     >
@@ -601,6 +620,8 @@ export function Leads() {
                             className={`w-8 h-8 rounded flex items-center justify-center text-[11px] font-mono font-bold shrink-0 mt-0.5 ${
                               isNewAssigned
                                 ? "bg-yellow-500/25 text-yellow-300 border border-yellow-400/50"
+                                : isCallbackReminder
+                                ? "bg-orange-500/25 text-orange-300 border border-orange-400/50"
                                 : "bg-primary/10 text-primary"
                             }`}
                           >
@@ -614,9 +635,9 @@ export function Leads() {
                                   <BellRing size={9} /> New Assigned
                                 </span>
                               )}
-                              {isNewAssigned && lead.is_callback_reminder && (
+                              {isCallbackReminder && (
                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-500 text-white text-[9px] font-bold uppercase tracking-wide">
-                                  Callback Reminder
+                                  <Phone size={9} /> Callback Reminder
                                 </span>
                               )}
                             </div>
@@ -636,6 +657,8 @@ export function Leads() {
                               className={`flex items-center gap-1.5 transition-colors cursor-pointer ${
                                 isNewAssigned
                                   ? "text-yellow-300 font-semibold hover:text-yellow-200"
+                                  : isCallbackReminder
+                                  ? "text-orange-300 font-semibold hover:text-orange-200"
                                   : "text-muted-foreground hover:text-primary"
                               }`}
                               title="Call Number"
@@ -755,6 +778,17 @@ export function Leads() {
                             >
                               <CheckCircle2 size={10} />
                               {checkingId === lead.id ? "Checking..." : "Check"}
+                            </button>
+                          )}
+                          {canCompleteCallback && (
+                            <button
+                              onClick={() => handleCompleteCallback(lead.id)}
+                              disabled={checkingId === lead.id}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-orange-500 hover:bg-orange-400 text-white rounded text-[10px] font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                              title="Mark callback reminder as completed"
+                            >
+                              <CheckCircle2 size={10} />
+                              {checkingId === lead.id ? "Saving..." : "Call Done"}
                             </button>
                           )}
                           {!lead.is_converted && (

@@ -302,6 +302,22 @@ export function Accounts() {
     }
   };
 
+  const handleCompleteCallback = async (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    try {
+      setCheckingId(id);
+      await accountsAPI.completeCallback(id);
+      await loadAccounts();
+      await loadNewAssignedCount();
+      window.dispatchEvent(new CustomEvent("customers-assignment-updated"));
+    } catch (err: any) {
+      console.error("Failed to complete customer callback reminder:", err);
+      alert(err.response?.data?.detail || "Failed to complete callback reminder.");
+    } finally {
+      setCheckingId(null);
+    }
+  };
+
   const handleSendCallbackReminder = async (
     recordId: string,
     entityType: string = "account",
@@ -495,8 +511,10 @@ export function Accounts() {
                       ? `${acc.owner.first_name || ""} ${acc.owner.last_name || ""}`.trim()
                       : "Unassigned";
                     const isNewAssigned = acc.is_assignment_checked === false;
-                    const canCheck =
-                      isNewAssigned && (acc.owner_id === currentUser?.id || isAdminOrManager);
+                    const isCallbackReminder = acc.is_callback_reminder === true;
+                    const isOwnerOrAdmin = acc.owner_id === currentUser?.id || isAdminOrManager;
+                    const canCheck = isNewAssigned && isOwnerOrAdmin;
+                    const canCompleteCallback = !isNewAssigned && isCallbackReminder && isOwnerOrAdmin;
                     const dt = formatDateTimeParts(acc.created_at);
                     const lastDt = formatDateTimeParts(acc.last_discussion_at);
                     const followDt = formatDateTimeParts(acc.next_followup_date);
@@ -508,6 +526,8 @@ export function Accounts() {
                         className={
                           isNewAssigned
                             ? "cursor-pointer border-b border-yellow-500/30 bg-yellow-500/15 hover:bg-yellow-500/20 border-l-4 border-l-yellow-400 transition-colors align-top"
+                            : isCallbackReminder
+                            ? "cursor-pointer border-b border-orange-500/30 bg-orange-500/15 hover:bg-orange-500/20 border-l-4 border-l-orange-500 transition-colors align-top"
                             : "cursor-pointer border-b border-border hover:bg-white/[0.02] transition-colors align-top"
                         }
                       >
@@ -520,6 +540,8 @@ export function Accounts() {
                               className={`w-7 h-7 rounded flex items-center justify-center shrink-0 mt-0.5 ${
                                 isNewAssigned
                                   ? "bg-yellow-500/25 text-yellow-300 border border-yellow-400/50"
+                                  : isCallbackReminder
+                                  ? "bg-orange-500/25 text-orange-300 border border-orange-400/50"
                                   : "bg-primary/10 text-primary"
                               }`}
                             >
@@ -533,16 +555,16 @@ export function Accounts() {
                                     <BellRing size={9} /> New Assigned
                                   </span>
                                 )}
-                                {isNewAssigned && acc.is_callback_reminder && (
+                                {isCallbackReminder && (
                                   <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-500 text-white text-[9px] font-bold uppercase tracking-wide">
-                                    Callback Reminder
+                                    <Phone size={9} /> Callback Reminder
                                   </span>
                                 )}
                               </div>
                               <p className="text-[11px] text-muted-foreground mt-0.5">
                                 {acc.contact_name || "—"}
                               </p>
-                              {isNewAssigned && acc.reminder_note && (
+                              {isCallbackReminder && acc.reminder_note && (
                                 <p className="text-[10px] font-medium text-orange-400 mt-0.5 line-clamp-2">
                                   Callback: {acc.reminder_note}
                                 </p>
@@ -560,6 +582,8 @@ export function Accounts() {
                                 className={`inline-flex items-center gap-1 font-mono text-[11px] transition-colors ${
                                   isNewAssigned
                                     ? "text-yellow-300 font-semibold hover:text-yellow-200"
+                                    : isCallbackReminder
+                                    ? "text-orange-300 font-semibold hover:text-orange-200"
                                     : "text-foreground hover:text-primary"
                                 }`}
                               >
@@ -707,6 +731,17 @@ export function Accounts() {
                               >
                                 <CheckCircle2 size={10} />
                                 {checkingId === acc.id ? "..." : "Check"}
+                              </button>
+                            )}
+                            {canCompleteCallback && (
+                              <button
+                                onClick={(e) => handleCompleteCallback(e, acc.id)}
+                                disabled={checkingId === acc.id}
+                                className="inline-flex items-center gap-1 px-2 py-1 bg-orange-500 hover:bg-orange-400 text-white rounded text-[10px] font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                                title="Mark callback reminder as completed"
+                              >
+                                <CheckCircle2 size={10} />
+                                {checkingId === acc.id ? "..." : "Call Done"}
                               </button>
                             )}
                             {isAdminOrManager && acc.owner_id && (

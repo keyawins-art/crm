@@ -140,11 +140,18 @@ export function NewAssignedPopup({ onCountChange }: NewAssignedPopupProps) {
       );
       setItems(remaining);
       publishCounts(remaining);
-      if (remaining.length === 0) {
-        setIsOpen(false);
-      }
       window.dispatchEvent(new CustomEvent("leads-assignment-updated"));
       window.dispatchEvent(new CustomEvent("customers-assignment-updated"));
+      if (remaining.length === 0) {
+        setIsOpen(false);
+        if (item.is_callback_reminder) {
+          navigate(
+            item.entity_type === "account"
+              ? "/accounts?tab=callback_reminder"
+              : "/leads?tab=callback_reminder"
+          );
+        }
+      }
     } catch (err: any) {
       console.error("Failed to check assignment:", err);
       alert(err.response?.data?.detail || "Failed to mark assignment as checked.");
