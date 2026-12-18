@@ -344,6 +344,62 @@ def _apply_date_range(query, col, start_dt: Optional[datetime], end_dt: Optional
     return query
 
 
+def _filter_leads_in_period(
+    db: Session,
+    query,
+    user_id,
+    start_dt: Optional[datetime],
+    end_dt: Optional[datetime],
+):
+    """Include leads created, assigned/reminded, checked, or called by user inside [start_dt, end_dt]."""
+    if start_dt is None and end_dt is None:
+        return query
+
+    from sqlalchemy import and_
+
+    def _in_bounds(col):
+        clauses = []
+        if start_dt is not None:
+            clauses.append(col >= start_dt)
+        if end_dt is not None:
+            clauses.append(col <= end_dt)
+        return and_(*clauses)
+
+    called_lead_ids = [
+        row[0]
+        for row in _apply_date_range(
+            db.query(Call.lead_id).filter(
+                Call.lead_id.isnot(None),
+                Call.is_deleted == False,
+                Call.created_by_id == user_id,
+            ),
+            Call.created_at,
+            start_dt,
+            end_dt,
+        ).all()
+    ]
+    act_lead_ids = [
+        row[0]
+        for row in _apply_date_range(
+            db.query(LeadActivity.lead_id).filter(LeadActivity.user_id == user_id),
+            LeadActivity.created_at,
+            start_dt,
+            end_dt,
+        ).all()
+    ]
+    touched_ids = list({*called_lead_ids, *act_lead_ids})
+
+    period_filters = [
+        _in_bounds(Lead.created_at),
+        _in_bounds(Lead.assigned_at),
+        _in_bounds(Lead.assignment_checked_at),
+    ]
+    if touched_ids:
+        period_filters.append(Lead.id.in_(touched_ids))
+
+    return query.filter(or_(*period_filters))
+
+
 def _as_utc(dt: Optional[datetime]) -> Optional[datetime]:
     if dt is None:
         return None
@@ -394,7 +450,7 @@ def list_executives_report(
             Lead.is_deleted == False,
             or_(Lead.assigned_to_id == u.id, Lead.created_by_id == u.id),
         )
-        leads_q = _apply_date_range(leads_q, Lead.created_at, start_dt, end_dt)
+        leads_q = _filter_leads_in_period(db, leads_q, u.id, start_dt, end_dt)
         user_leads = leads_q.all()
 
         assigned_leads = [l for l in user_leads if l.assigned_to_id == u.id]
@@ -529,7 +585,7 @@ def get_executive_detail_report(
         Lead.is_deleted == False,
         or_(Lead.assigned_to_id == user_id, Lead.created_by_id == user_id),
     )
-    leads_q = _apply_date_range(leads_q, Lead.created_at, start_dt, end_dt)
+    leads_q = _filter_leads_in_period(db, leads_q, user_id, start_dt, end_dt)
     leads = leads_q.order_by(Lead.created_at.desc()).all()
 
     assigned_leads = [l for l in leads if l.assigned_to_id == user_id]

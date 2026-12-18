@@ -10,7 +10,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request, Depends, HTTPException, Query, status, BackgroundTasks, UploadFile, File
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, or_
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
 
 from app.db.database import SessionLocal
@@ -430,7 +430,6 @@ def list_accounts(
             query = query.filter(Account.owner_id == current_user.id)
         elif hasattr(Account, 'assigned_to_id'):
             if hasattr(Account, 'created_by_id'):
-                from sqlalchemy import or_
                 query = query.filter(or_(Account.assigned_to_id == current_user.id, Account.created_by_id == current_user.id))
             else:
                 query = query.filter(Account.assigned_to_id == current_user.id)
@@ -457,7 +456,6 @@ def list_accounts(
             if hasattr(Account, field):
                 search_filters.append(getattr(Account, field).ilike(f"%{search}%"))
         if search_filters:
-            from sqlalchemy import or_
             query = query.filter(or_(*search_filters))
 
     if type:
@@ -482,19 +480,16 @@ def list_accounts(
             query = query.order_by(sort_attr.asc())
     else:
         if order == "desc":
-            from sqlalchemy import case
+            is_top_stack = or_(
+                Account.is_callback_reminder == True,
+                Account.is_assignment_checked == False,
+            )
+            stack_rank = case((is_top_stack, 1), else_=0)
             sort_ts = case(
-                (
-                    or_(Account.is_callback_reminder == True, Account.is_assignment_checked == False),
-                    func.coalesce(Account.assigned_at, Account.created_at),
-                ),
+                (is_top_stack, func.coalesce(Account.assigned_at, Account.created_at)),
                 else_=Account.created_at,
             )
-            query = query.order_by(
-                Account.is_callback_reminder.desc(),
-                Account.is_assignment_checked.asc(),
-                sort_ts.desc(),
-            )
+            query = query.order_by(stack_rank.desc(), sort_ts.desc())
         else:
             query = query.order_by(Account.created_at.asc())
 
@@ -579,7 +574,7 @@ def complete_account_callback(
     current_user: User = Depends(require_permission("accounts:read")),
     db: Session = Depends(get_db),
 ):
-    """Clear active callback reminder on a Customer once the callback is completed."""
+    """Clear active callback reminder on a Customer and log today's callback completion."""
     obj = db.query(Account).filter(Account.id == id, Account.is_deleted == False).first()
     if not obj:
         raise HTTPException(status_code=404, detail="Customer not found")
@@ -592,9 +587,50 @@ def complete_account_callback(
 
     if obj.is_callback_reminder or not obj.is_assignment_checked:
         now_utc = datetime.now(timezone.utc)
+        note_text = (
+            f"Callback completed for reminder: {obj.reminder_note}"
+            if obj.reminder_note
+            else "Callback reminder completed"
+        )
         obj.is_assignment_checked = True
         obj.is_callback_reminder = False
         obj.assignment_checked_at = obj.assignment_checked_at or now_utc
+
+        primary_contact = (
+            db.query(Contact)
+            .filter(Contact.account_id == obj.id, Contact.is_deleted == False)
+            .order_by(Contact.created_at.asc())
+            .first()
+        )
+        top_opp = (
+            db.query(Opportunity)
+            .filter(Opportunity.account_id == obj.id, Opportunity.is_deleted == False)
+            .order_by(Opportunity.updated_at.desc())
+            .first()
+        )
+        db.add(
+            Call(
+                phone_number=obj.phone or "Unknown",
+                call_type=CallType.OUTBOUND,
+                outcome="Callback Completed",
+                notes=note_text,
+                created_by_id=current_user.id,
+                account_id=obj.id,
+                contact_id=primary_contact.id if primary_contact else None,
+                opportunity_id=top_opp.id if top_opp else None,
+                created_at=now_utc,
+            )
+        )
+        db.add(
+            TimelineActivity(
+                entity_type="accounts",
+                entity_id=obj.id,
+                activity_type="CALL",
+                content=note_text,
+                activity_date=now_utc,
+                user_id=current_user.id,
+            )
+        )
         log_audit(db, current_user, AuditAction.UPDATED, obj.__class__.__name__, obj.id)
         db.commit()
         db.refresh(obj)
@@ -1482,7 +1518,7 @@ def complete_lead_callback(
     current_user: User = Depends(require_permission("leads:read")),
     db: Session = Depends(get_db),
 ):
-    """Clear active callback reminder on a Lead once the executive completes the callback."""
+    """Clear active callback reminder on a Lead and log today's callback completion."""
     obj = db.query(Lead).filter(Lead.id == id, Lead.is_deleted == False).first()
     if not obj:
         raise HTTPException(status_code=404, detail="Lead not found")
@@ -1495,9 +1531,49 @@ def complete_lead_callback(
 
     if obj.is_callback_reminder or not obj.is_assignment_checked:
         now_utc = datetime.now(timezone.utc)
+        note_text = (
+            f"Callback completed for reminder: {obj.reminder_note}"
+            if obj.reminder_note
+            else "Callback reminder completed"
+        )
         obj.is_assignment_checked = True
         obj.is_callback_reminder = False
         obj.assignment_checked_at = obj.assignment_checked_at or now_utc
+        if obj.status in (LeadStatus.NEW, LeadStatus.ASSIGNED):
+            obj.status = LeadStatus.IN_PROCESS
+
+        db.add(
+            Call(
+                phone_number=obj.phone or obj.mobile or "Unknown",
+                call_type=CallType.OUTBOUND,
+                outcome="Callback Completed",
+                notes=note_text,
+                created_by_id=current_user.id,
+                lead_id=obj.id,
+                created_at=now_utc,
+            )
+        )
+        db.add(
+            LeadActivity(
+                lead_id=obj.id,
+                user_id=current_user.id,
+                type="CALL",
+                outcome="CALLBACK",
+                subject="Callback Completed",
+                description=note_text,
+                activity_date=now_utc,
+            )
+        )
+        db.add(
+            TimelineActivity(
+                entity_type="leads",
+                entity_id=obj.id,
+                activity_type="CALL",
+                content=note_text,
+                activity_date=now_utc,
+                user_id=current_user.id,
+            )
+        )
         log_audit(db, current_user, AuditAction.UPDATED, obj.__class__.__name__, obj.id)
         db.commit()
         db.refresh(obj)
@@ -1586,7 +1662,6 @@ def list_leads(
             query = query.filter(Lead.owner_id == current_user.id)
         elif hasattr(Lead, 'assigned_to_id'):
             if hasattr(Lead, 'created_by_id'):
-                from sqlalchemy import or_
                 query = query.filter(or_(Lead.assigned_to_id == current_user.id, Lead.created_by_id == current_user.id))
             else:
                 query = query.filter(Lead.assigned_to_id == current_user.id)
@@ -1599,7 +1674,6 @@ def list_leads(
             if hasattr(Lead, field):
                 search_filters.append(getattr(Lead, field).ilike(f"%{search}%"))
         if search_filters:
-            from sqlalchemy import or_
             query = query.filter(or_(*search_filters))
 
     if status:
@@ -1623,19 +1697,16 @@ def list_leads(
             query = query.order_by(sort_attr.asc())
     else:
         if order == "desc":
-            from sqlalchemy import case
+            is_top_stack = or_(
+                Lead.is_callback_reminder == True,
+                Lead.is_assignment_checked == False,
+            )
+            stack_rank = case((is_top_stack, 1), else_=0)
             sort_ts = case(
-                (
-                    or_(Lead.is_callback_reminder == True, Lead.is_assignment_checked == False),
-                    func.coalesce(Lead.assigned_at, Lead.created_at),
-                ),
+                (is_top_stack, func.coalesce(Lead.assigned_at, Lead.created_at)),
                 else_=Lead.created_at,
             )
-            query = query.order_by(
-                Lead.is_callback_reminder.desc(),
-                Lead.is_assignment_checked.asc(),
-                sort_ts.desc(),
-            )
+            query = query.order_by(stack_rank.desc(), sort_ts.desc())
         else:
             query = query.order_by(Lead.created_at.asc())
 
