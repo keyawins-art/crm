@@ -25,12 +25,12 @@ const LEAD_SOURCE_OPTIONS = [
 ];
 
 const statusConfig: Record<string, { color: string; bg: string; label: string }> = {
-  new:        { color: "#4f7eff", bg: "#4f7eff18", label: "New" },
-  assigned:   { color: "#a78bfa", bg: "#a78bfa18", label: "Assigned" },
+  new: { color: "#4f7eff", bg: "#4f7eff18", label: "New" },
+  assigned: { color: "#a78bfa", bg: "#a78bfa18", label: "Assigned" },
   in_process: { color: "#f59e0b", bg: "#f59e0b18", label: "In Process" },
-  converted:  { color: "#10b981", bg: "#10b98118", label: "Converted" },
-  recycled:   { color: "#6b7694", bg: "#6b769418", label: "Recycled" },
-  dead:       { color: "#f43f5e", bg: "#f43f5e18", label: "Dead" },
+  converted: { color: "#10b981", bg: "#10b98118", label: "Converted" },
+  recycled: { color: "#6b7694", bg: "#6b769418", label: "Recycled" },
+  dead: { color: "#f43f5e", bg: "#f43f5e18", label: "Dead" },
 };
 
 export function Leads() {
@@ -77,14 +77,14 @@ export function Leads() {
     assigned_to_id: "",
     first_name: "",
     company: "",
-    source: "direct_call",
+    source: "instagram",
     remarks: "",
   });
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingLeadId, setEditingLeadId] = useState<string | null>(null);
-  
+
   const defaultFormData = {
     first_name: "",
     last_name: "",
@@ -99,7 +99,7 @@ export function Leads() {
     remarks: "",
     source: ""
   };
-  
+
   const [formData, setFormData] = useState(defaultFormData);
 
   const loadUsers = useCallback(async () => {
@@ -436,10 +436,10 @@ export function Leads() {
       statusFilter === "All"
         ? true
         : statusFilter === "new_assigned"
-        ? l.is_assignment_checked === false
-        : statusFilter === "callback_reminder"
-        ? l.is_callback_reminder === true
-        : l.status === statusFilter;
+          ? l.is_assignment_checked === false
+          : statusFilter === "callback_reminder"
+            ? l.is_callback_reminder === true
+            : l.status === statusFilter;
     if (!q) return matchStatus;
 
     const name = `${l.first_name || ""} ${l.last_name || ""}`.toLowerCase();
@@ -487,47 +487,44 @@ export function Leads() {
             <button
               key={s}
               onClick={() => handleStatusFilterChange(s)}
-              className={`px-2.5 py-1.5 text-[11px] font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${
-                statusFilter === s
-                  ? s === "new_assigned"
-                    ? "bg-yellow-500 text-black font-semibold"
-                    : s === "callback_reminder"
+              className={`px-2.5 py-1.5 text-[11px] font-medium transition-colors flex items-center gap-1.5 cursor-pointer ${statusFilter === s
+                ? s === "new_assigned"
+                  ? "bg-yellow-500 text-black font-semibold"
+                  : s === "callback_reminder"
                     ? "bg-orange-500 text-white font-semibold"
                     : "bg-primary text-white"
-                  : s === "new_assigned" && newAssignedCount > 0
+                : s === "new_assigned" && newAssignedCount > 0
                   ? "text-yellow-400 bg-yellow-500/10 hover:bg-yellow-500/20"
                   : s === "callback_reminder" && callbackReminderCount > 0
-                  ? "text-orange-400 bg-orange-500/10 hover:bg-orange-500/20"
-                  : "text-muted-foreground hover:text-foreground hover:bg-white/5"
-              }`}
+                    ? "text-orange-400 bg-orange-500/10 hover:bg-orange-500/20"
+                    : "text-muted-foreground hover:text-foreground hover:bg-white/5"
+                }`}
             >
               <span>
                 {s === "All"
                   ? "All"
                   : s === "new_assigned"
-                  ? "New Assigned"
-                  : s === "callback_reminder"
-                  ? "Callback Reminder"
-                  : statusConfig[s]?.label || s}
+                    ? "New Assigned"
+                    : s === "callback_reminder"
+                      ? "Callback Reminder"
+                      : statusConfig[s]?.label || s}
               </span>
               {s === "new_assigned" && newAssignedCount > 0 && (
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold ${
-                    statusFilter === "new_assigned"
-                      ? "bg-black/20 text-black"
-                      : "bg-yellow-500 text-black"
-                  }`}
+                  className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold ${statusFilter === "new_assigned"
+                    ? "bg-black/20 text-black"
+                    : "bg-yellow-500 text-black"
+                    }`}
                 >
                   {newAssignedCount}
                 </span>
               )}
               {s === "callback_reminder" && callbackReminderCount > 0 && (
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold ${
-                    statusFilter === "callback_reminder"
-                      ? "bg-black/20 text-white"
-                      : "bg-orange-500 text-white"
-                  }`}
+                  className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono font-bold ${statusFilter === "callback_reminder"
+                    ? "bg-black/20 text-white"
+                    : "bg-orange-500 text-white"
+                    }`}
                 >
                   {callbackReminderCount}
                 </span>
@@ -537,8 +534,8 @@ export function Leads() {
         </div>
 
         <div className="ml-auto flex items-center gap-2">
-          <button 
-            onClick={() => setSortByPriority(!sortByPriority)} 
+          <button
+            onClick={() => setSortByPriority(!sortByPriority)}
             className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border rounded transition-colors ${sortByPriority ? "bg-primary/20 border-primary text-primary" : "bg-white/5 border-border text-foreground hover:bg-white/10"}`}
             title="Sort by AI Conversion Score"
           >
@@ -607,8 +604,8 @@ export function Leads() {
                         isNewAssigned
                           ? "border-b border-yellow-500/30 bg-yellow-500/15 hover:bg-yellow-500/20 border-l-4 border-l-yellow-400 transition-colors align-top"
                           : isCallbackReminder
-                          ? "border-b border-orange-500/30 bg-orange-500/15 hover:bg-orange-500/20 border-l-4 border-l-orange-500 transition-colors align-top"
-                          : "border-b border-border hover:bg-white/[0.02] transition-colors align-top"
+                            ? "border-b border-orange-500/30 bg-orange-500/15 hover:bg-orange-500/20 border-l-4 border-l-orange-500 transition-colors align-top"
+                            : "border-b border-border hover:bg-white/[0.02] transition-colors align-top"
                       }
                     >
                       <td className="px-3 py-3 font-mono text-[11px] text-muted-foreground select-none">
@@ -617,13 +614,12 @@ export function Leads() {
                       <td className="px-4 py-3">
                         <div className="flex items-start gap-2.5">
                           <div
-                            className={`w-8 h-8 rounded flex items-center justify-center text-[11px] font-mono font-bold shrink-0 mt-0.5 ${
-                              isNewAssigned
-                                ? "bg-yellow-500/25 text-yellow-300 border border-yellow-400/50"
-                                : isCallbackReminder
+                            className={`w-8 h-8 rounded flex items-center justify-center text-[11px] font-mono font-bold shrink-0 mt-0.5 ${isNewAssigned
+                              ? "bg-yellow-500/25 text-yellow-300 border border-yellow-400/50"
+                              : isCallbackReminder
                                 ? "bg-orange-500/25 text-orange-300 border border-orange-400/50"
                                 : "bg-primary/10 text-primary"
-                            }`}
+                              }`}
                           >
                             {initials}
                           </div>
@@ -654,13 +650,12 @@ export function Leads() {
                           {displayPhone && (
                             <a
                               href={`tel:${displayPhone}`}
-                              className={`flex items-center gap-1.5 transition-colors cursor-pointer ${
-                                isNewAssigned
-                                  ? "text-yellow-300 font-semibold hover:text-yellow-200"
-                                  : isCallbackReminder
+                              className={`flex items-center gap-1.5 transition-colors cursor-pointer ${isNewAssigned
+                                ? "text-yellow-300 font-semibold hover:text-yellow-200"
+                                : isCallbackReminder
                                   ? "text-orange-300 font-semibold hover:text-orange-200"
                                   : "text-muted-foreground hover:text-primary"
-                              }`}
+                                }`}
                               title="Call Number"
                             >
                               <Phone size={10} />
@@ -726,14 +721,14 @@ export function Leads() {
                           ) : (
                             <span className="text-[10px] text-muted-foreground/50 italic">Unscored</span>
                           )}
-                          <button 
+                          <button
                             disabled={scoringId === lead.id}
                             onClick={async () => {
                               setScoringId(lead.id);
                               try {
                                 await aiAPI.scoreLead(lead.id);
                                 await loadLeads();
-                              } catch(e: any) {
+                              } catch (e: any) {
                                 alert(e.response?.data?.detail || "Failed to score lead");
                               } finally {
                                 setScoringId(null);
@@ -792,7 +787,7 @@ export function Leads() {
                             </button>
                           )}
                           {!lead.is_converted && (
-                            <button 
+                            <button
                               onClick={async () => {
                                 if (window.confirm("Convert this lead to a Customer (Account & Contact) and create a Deal?")) {
                                   try {
@@ -809,7 +804,7 @@ export function Leads() {
                               <UserPlus size={10} /> Convert
                             </button>
                           )}
-                          <button 
+                          <button
                             onClick={() => handleOpenEdit(lead)}
                             className="inline-flex items-center gap-1 px-2 py-1 bg-white/5 hover:bg-white/10 border border-border rounded text-[10px] font-medium text-foreground transition-colors"
                           >
@@ -861,23 +856,23 @@ export function Leads() {
               </button>
             </div>
             <form onSubmit={handleSubmit} className="p-5 flex flex-col gap-5 max-h-[75vh] overflow-y-auto custom-scrollbar">
-              
+
               {/* Primary Info */}
               <div className="space-y-4">
                 <h4 className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider border-b border-border pb-2">Primary Info</h4>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="flex flex-col gap-1.5">
                     <label className="text-[11px] font-semibold text-muted-foreground">Company Name</label>
-                    <input value={formData.company} onChange={e => setFormData({...formData, company: e.target.value})} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground" placeholder="Acme Corp" />
+                    <input value={formData.company} onChange={e => setFormData({ ...formData, company: e.target.value })} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground" placeholder="Acme Corp" />
                   </div>
                   <div className="flex gap-4">
                     <div className="flex-1 flex flex-col gap-1.5">
                       <label className="text-[11px] font-semibold text-muted-foreground">First Name</label>
-                      <input required value={formData.first_name} onChange={e => setFormData({...formData, first_name: e.target.value})} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground" placeholder="John" />
+                      <input required value={formData.first_name} onChange={e => setFormData({ ...formData, first_name: e.target.value })} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground" placeholder="John" />
                     </div>
                     <div className="flex-1 flex flex-col gap-1.5">
                       <label className="text-[11px] font-semibold text-muted-foreground">Last Name</label>
-                      <input required value={formData.last_name} onChange={e => setFormData({...formData, last_name: e.target.value})} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground" placeholder="Doe" />
+                      <input required value={formData.last_name} onChange={e => setFormData({ ...formData, last_name: e.target.value })} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground" placeholder="Doe" />
                     </div>
                   </div>
                 </div>
@@ -889,11 +884,11 @@ export function Leads() {
                 <div className="grid grid-cols-2 gap-4">
                   <div className="flex flex-col gap-1.5">
                     <label className="text-[11px] font-semibold text-muted-foreground">Email Address</label>
-                    <input type="email" value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground" placeholder="john@example.com" />
+                    <input type="email" value={formData.email} onChange={e => setFormData({ ...formData, email: e.target.value })} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground" placeholder="john@example.com" />
                   </div>
                   <div className="flex flex-col gap-1.5">
                     <label className="text-[11px] font-semibold text-muted-foreground">Contact / Phone</label>
-                    <input value={formData.phone} onChange={e => setFormData({...formData, phone: e.target.value})} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground" placeholder="+1 234 567 890" />
+                    <input value={formData.phone} onChange={e => setFormData({ ...formData, phone: e.target.value })} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground" placeholder="+1 234 567 890" />
                   </div>
                   {!editingLeadId && formDuplicateMatches.length > 0 && (
                     <div className="col-span-2 p-3 rounded-lg border border-amber-500/50 bg-amber-500/10 space-y-2">
@@ -929,7 +924,7 @@ export function Leads() {
                   )}
                   <div className="col-span-2 flex flex-col gap-1.5">
                     <label className="text-[11px] font-semibold text-muted-foreground">Address</label>
-                    <textarea value={formData.address} onChange={e => setFormData({...formData, address: e.target.value})} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground min-h-[60px]" placeholder="Full address..." />
+                    <textarea value={formData.address} onChange={e => setFormData({ ...formData, address: e.target.value })} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground min-h-[60px]" placeholder="Full address..." />
                   </div>
                 </div>
               </div>
@@ -940,13 +935,13 @@ export function Leads() {
                 <div className="grid grid-cols-2 gap-4">
                   <div className="flex flex-col gap-1.5">
                     <label className="text-[11px] font-semibold text-muted-foreground">Status</label>
-                    <select value={formData.status} onChange={e => setFormData({...formData, status: e.target.value})} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground capitalize">
+                    <select value={formData.status} onChange={e => setFormData({ ...formData, status: e.target.value })} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground capitalize">
                       {statuses.filter(s => s !== "All" && s !== "new_assigned").map(s => <option key={s} value={s}>{statusConfig[s]?.label || s}</option>)}
                     </select>
                   </div>
                   <div className="flex flex-col gap-1.5">
                     <label className="text-[11px] font-semibold text-muted-foreground">Lead Source</label>
-                    <select value={formData.source} onChange={e => setFormData({...formData, source: e.target.value})} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground capitalize">
+                    <select value={formData.source} onChange={e => setFormData({ ...formData, source: e.target.value })} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground capitalize">
                       <option value="">Unknown Source</option>
                       {LEAD_SOURCE_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -955,25 +950,25 @@ export function Leads() {
                   </div>
                   <div className="flex flex-col gap-1.5">
                     <label className="text-[11px] font-semibold text-muted-foreground">Lead Assign (Owner)</label>
-                    <select value={formData.assigned_to_id} onChange={e => setFormData({...formData, assigned_to_id: e.target.value})} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground capitalize">
+                    <select value={formData.assigned_to_id} onChange={e => setFormData({ ...formData, assigned_to_id: e.target.value })} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground capitalize">
                       <option value="">Unassigned</option>
                       {users.map(u => <option key={u.id} value={u.id}>{u.first_name} {u.last_name}</option>)}
                     </select>
                   </div>
                   <div className="flex flex-col gap-1.5">
                     <label className="text-[11px] font-semibold text-muted-foreground">Follow-up Date</label>
-                    <input type="date" value={formData.next_followup_date} onChange={e => setFormData({...formData, next_followup_date: e.target.value})} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground style-date-input" />
+                    <input type="date" value={formData.next_followup_date} onChange={e => setFormData({ ...formData, next_followup_date: e.target.value })} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground style-date-input" />
                   </div>
                 </div>
-                
+
                 <div className="grid grid-cols-2 gap-4">
                   <div className="flex flex-col gap-1.5">
                     <label className="text-[11px] font-semibold text-muted-foreground">What its need (Requirements)</label>
-                    <textarea value={formData.requirements} onChange={e => setFormData({...formData, requirements: e.target.value})} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground min-h-[80px]" placeholder="Describe what the lead needs..." />
+                    <textarea value={formData.requirements} onChange={e => setFormData({ ...formData, requirements: e.target.value })} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground min-h-[80px]" placeholder="Describe what the lead needs..." />
                   </div>
                   <div className="flex flex-col gap-1.5">
                     <label className="text-[11px] font-semibold text-muted-foreground">Remarks</label>
-                    <textarea value={formData.remarks} onChange={e => setFormData({...formData, remarks: e.target.value})} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground min-h-[80px]" placeholder="Any additional notes or remarks..." />
+                    <textarea value={formData.remarks} onChange={e => setFormData({ ...formData, remarks: e.target.value })} className="px-3 py-2 bg-secondary/50 border border-border rounded text-xs focus:outline-none focus:border-primary text-foreground min-h-[80px]" placeholder="Any additional notes or remarks..." />
                   </div>
                 </div>
               </div>
